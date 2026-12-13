@@ -3,7 +3,7 @@
 fastapi==0.133.0
 uvicorn[standard]==0.27.0
 # python-multipart 0.0.9 存在 multipart 解析 DoS，升级至 0.0.31
-python-multipart==0.0.31
+python-multipart==0.0.34
 
 # HTTP/WebSocket
 # aiohttp 3.9.3 存在多个已披露漏洞，升级至 3.14.4
