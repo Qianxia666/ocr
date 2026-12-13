@@ -32,4 +32,4 @@ jinja2==3.1.6
 
 # Session和加密
 itsdangerous==2.2.0
-bcrypt==4.1.2
+bcrypt==5.1.0
