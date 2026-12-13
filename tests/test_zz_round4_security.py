@@ -84,15 +84,11 @@ class _RecordingSession:
 async def test_process_image_rejects_unsafe_base_url(monkeypatch, bad_url):
     import main as main_module
 
-    monkeypatch.setattr(
-        main_module, "api_runtime_config", _FakeApiRuntimeConfig(bad_url)
-    )
+    monkeypatch.setattr(main_module, "api_runtime_config", _FakeApiRuntimeConfig(bad_url))
     session = _RecordingSession()
 
     with pytest.raises(UnsafeAPIBaseURLError):
-        await main_module.process_image(
-            session, _tiny_png(), __import__("asyncio").Semaphore(1), max_retries=1
-        )
+        await main_module.process_image(session, _tiny_png(), __import__("asyncio").Semaphore(1), max_retries=1)
 
     assert session.calls == [], f"恶意目标仍被请求: {session.calls}"
 
@@ -111,9 +107,7 @@ async def test_process_image_allows_whitelisted_host(monkeypatch):
     )
     session = _RecordingSession()
 
-    result = await main_module.process_image(
-        session, _tiny_png(), asyncio.Semaphore(1), max_retries=1
-    )
+    result = await main_module.process_image(session, _tiny_png(), asyncio.Semaphore(1), max_retries=1)
 
     assert result == "OK"
     assert session.calls == ["https://api.siliconflow.cn/v1/v1/chat/completions"]

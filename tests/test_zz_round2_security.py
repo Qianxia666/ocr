@@ -9,6 +9,7 @@
 
 第三轮追加 S2-05（``api_base_url`` SSRF）用例。
 """
+
 import asyncio
 import json
 import logging

@@ -34,9 +34,7 @@ BACKGROUND_TOKENS = ("--panel-2", "--panel", "--field")
 AA_NORMAL_TEXT = 4.5
 
 # inactive 控件：SC 1.4.3 豁免的判定口径
-INACTIVE_SELECTOR = re.compile(
-    r":disabled|\[disabled(?:[\]=~|^$*]|\])|\[aria-disabled\s*=\s*[\"']?true", re.IGNORECASE
-)
+INACTIVE_SELECTOR = re.compile(r":disabled|\[disabled(?:[\]=~|^$*]|\])|\[aria-disabled\s*=\s*[\"']?true", re.IGNORECASE)
 # 精确匹配 var(--faint)，不能误吃 var(--faint-strong)
 FAINT_REF = re.compile(r"var\(\s*--faint\s*\)")
 ANY_VAR = re.compile(r"var\(\s*(--[a-z0-9-]+)\s*\)", re.IGNORECASE)
@@ -95,7 +93,7 @@ def _srgb_to_linear(channel):
 
 def _relative_luminance(hex_color):
     raw = hex_color.lstrip("#")
-    r, g, b = (int(raw[i:i + 2], 16) for i in (0, 2, 4))
+    r, g, b = (int(raw[i : i + 2], 16) for i in (0, 2, 4))
     return 0.2126 * _srgb_to_linear(r) + 0.7152 * _srgb_to_linear(g) + 0.0722 * _srgb_to_linear(b)
 
 
@@ -111,9 +109,7 @@ def test_readable_tokens_meet_aa_on_every_background():
         for bg_name in BACKGROUND_TOKENS:
             ratio = _contrast(tokens[fg_name], tokens[bg_name])
             if ratio < AA_NORMAL_TEXT:
-                failures.append(
-                    f"{fg_name} {tokens[fg_name]} on {bg_name} {tokens[bg_name]} = {ratio:.2f}:1"
-                )
+                failures.append(f"{fg_name} {tokens[fg_name]} on {bg_name} {tokens[bg_name]} = {ratio:.2f}:1")
     assert not failures, "正文级小字未达 AA 4.5:1：\n" + "\n".join(failures)
 
 
@@ -142,9 +138,8 @@ def test_faint_is_confined_to_inactive_controls():
             allowed.append(selector)
         else:
             offenders.append(selector)
-    assert not offenders, (
-        "var(--faint) 出现在非 inactive 选择器里（--faint 仅 3.14–3.66:1，不达 AA）："
-        + ", ".join(offenders)
+    assert not offenders, "var(--faint) 出现在非 inactive 选择器里（--faint 仅 3.14–3.66:1，不达 AA）：" + ", ".join(
+        offenders
     )
     assert allowed, "没有找到任何 var(--faint) 的 :disabled 使用点，用例可能已空转"
 
@@ -152,13 +147,9 @@ def test_faint_is_confined_to_inactive_controls():
 def test_no_distinct_compliant_alternative_exists():
     """反解证明：同族色里没有「达标且能与 --faint-strong 区分」的候选。"""
     tokens = _tokens(_load_css())
-    darkest_bg = min(
-        (tokens[name] for name in BACKGROUND_TOKENS), key=_relative_luminance
-    )
+    darkest_bg = min((tokens[name] for name in BACKGROUND_TOKENS), key=_relative_luminance)
     luminance_cap = (_relative_luminance(darkest_bg) + 0.05) / AA_NORMAL_TEXT - 0.05
-    assert _relative_luminance(tokens["--faint-strong"]) <= luminance_cap, (
-        "--faint-strong 在 --field 上未达 4.5:1"
-    )
+    assert _relative_luminance(tokens["--faint-strong"]) <= luminance_cap, "--faint-strong 在 --field 上未达 4.5:1"
 
     # 与 --faint-strong 同族（r = g-10, b = g-5）的候选里，合法窗口内最亮的那个
     candidates = []
@@ -168,11 +159,10 @@ def test_no_distinct_compliant_alternative_exists():
             continue
         hex_color = f"#{r:02x}{g:02x}{b:02x}"
         if _relative_luminance(hex_color) <= luminance_cap:
-            candidates.append(( _relative_luminance(hex_color), hex_color))
+            candidates.append((_relative_luminance(hex_color), hex_color))
     brightest = max(candidates)
     assert brightest[1] == tokens["--faint-strong"].lower(), (
-        "出现了比 --faint-strong 更亮且仍达标的同族色 "
-        f"{brightest[1]}（L={brightest[0]:.5f}），可据此重做明度阶梯"
+        f"出现了比 --faint-strong 更亮且仍达标的同族色 {brightest[1]}（L={brightest[0]:.5f}），可据此重做明度阶梯"
     )
     # 合法窗口极窄：与 --faint-strong 的相对亮度差不足 2%，视觉上不可区分
     gap = luminance_cap - _relative_luminance(tokens["--faint-strong"])

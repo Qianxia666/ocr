@@ -14,6 +14,7 @@ from core.public_errors import sanitize_task_info
 
 logger = logging.getLogger(__name__)
 
+
 class WebSocketConnection:
     """WebSocket连接包装类"""
 
@@ -40,8 +41,7 @@ class WebSocketConnection:
                 await self.websocket.send_text(json.dumps(message))
                 return True
             return False
-        except (ConnectionResetError, ConnectionError, RuntimeError,
-                WebSocketDisconnect) as e:
+        except (ConnectionResetError, ConnectionError, RuntimeError, WebSocketDisconnect) as e:
             logger.debug(f"客户端连接已断开 {self.client_id}: {e}")
             self.is_active = False
             return False
@@ -56,8 +56,8 @@ class WebSocketConnection:
             if (
                 self.is_active
                 # 检查连接是否仍然有效
-                and hasattr(self.websocket, 'client_state')
-                and self.websocket.client_state.name in ['CONNECTED', 'CONNECTING']
+                and hasattr(self.websocket, "client_state")
+                and self.websocket.client_state.name in ["CONNECTED", "CONNECTING"]
             ):
                 await self.websocket.close(code=code, reason=reason)
         except (ConnectionResetError, ConnectionError, RuntimeError) as e:
@@ -81,6 +81,7 @@ class WebSocketConnection:
     def unsubscribe_task(self, task_id: str):
         """取消订阅任务更新"""
         self.subscribed_tasks.discard(task_id)
+
 
 class WebSocketManager:
     """WebSocket连接管理器"""
@@ -132,12 +133,14 @@ class WebSocketManager:
 
     def _register_default_handlers(self):
         """注册默认消息处理器"""
-        self.message_handlers.update({
-            'ping': self._handle_ping,
-            'subscribe_task': self._handle_subscribe_task,
-            'unsubscribe_task': self._handle_unsubscribe_task,
-            'get_task_status': self._handle_get_task_status
-        })
+        self.message_handlers.update(
+            {
+                "ping": self._handle_ping,
+                "subscribe_task": self._handle_subscribe_task,
+                "unsubscribe_task": self._handle_unsubscribe_task,
+                "get_task_status": self._handle_get_task_status,
+            }
+        )
 
     async def start(self):
         """启动WebSocket管理器"""
@@ -183,9 +186,7 @@ class WebSocketManager:
         :raises PermissionError: 未提供已认证的 user_id（S-09 兜底）
         """
         if len(self.connections) >= self.max_connections:
-            raise RuntimeError(
-                f"websocket capacity exceeded (max {self.max_connections})"
-            )
+            raise RuntimeError(f"websocket capacity exceeded (max {self.max_connections})")
         # S-09: 路由层已拒绝匿名握手，这里再兜一层，防止其它调用方绕过路由
         # 直接把匿名连接塞进连接表（入表后即可收到 broadcast）。
         if not user_id:
@@ -205,11 +206,10 @@ class WebSocketManager:
         logger.info(f"WebSocket连接已建立: {client_id}")
 
         # 发送连接成功消息
-        await self.send_to_client(client_id, {
-            'type': 'connection_established',
-            'client_id': client_id,
-            'timestamp': datetime.now(UTC).isoformat()
-        })
+        await self.send_to_client(
+            client_id,
+            {"type": "connection_established", "client_id": client_id, "timestamp": datetime.now(UTC).isoformat()},
+        )
 
         return client_id
 
@@ -288,14 +288,11 @@ class WebSocketManager:
             client_ids = [
                 client_id
                 for client_id, connection in self.connections.items()
-                if (not require_authenticated or connection.user_id)
-                and (not require_admin or connection.is_admin)
+                if (not require_authenticated or connection.user_id) and (not require_admin or connection.is_admin)
             ]
 
         for client_id in client_ids:
-            if client_id not in exclude_clients and await self.send_to_client(
-                client_id, message
-            ):
+            if client_id not in exclude_clients and await self.send_to_client(client_id, message):
                 sent_count += 1
 
         return sent_count
@@ -323,12 +320,15 @@ class WebSocketManager:
         return bool(task and (is_admin or task.get("user_id") == user_id))
 
     async def _send_task_access_denied(self, client_id: str, task_id: str) -> None:
-        await self.send_to_client(client_id, {
-            'type': 'error',
-            'task_id': task_id,
-            'message': '无权访问任务',
-            'timestamp': datetime.now(UTC).isoformat()
-        })
+        await self.send_to_client(
+            client_id,
+            {
+                "type": "error",
+                "task_id": task_id,
+                "message": "无权访问任务",
+                "timestamp": datetime.now(UTC).isoformat(),
+            },
+        )
 
     async def send_to_task_subscribers(
         self,
@@ -398,37 +398,34 @@ class WebSocketManager:
         """处理客户端消息"""
         try:
             data = json.loads(message)
-            message_type = data.get('type')
+            message_type = data.get("type")
 
             if message_type in self.message_handlers:
                 handler = self.message_handlers[message_type]
                 await handler(client_id, data)
             else:
                 logger.warning(f"未知消息类型: {str(message_type)[:100]} from {client_id}")
-                await self.send_to_client(client_id, {
-                    'type': 'error',
-                    'message': f'未知消息类型: {message_type}',
-                    'timestamp': datetime.now(UTC).isoformat()
-                })
+                await self.send_to_client(
+                    client_id,
+                    {
+                        "type": "error",
+                        "message": f"未知消息类型: {message_type}",
+                        "timestamp": datetime.now(UTC).isoformat(),
+                    },
+                )
 
         except json.JSONDecodeError:
             # 只落前 200 字符 + 总长度：原样落整条 payload 会让认证客户端
             # 按需刷出与消息同尺寸的 ERROR 日志行（日志盘放大）。
-            logger.error(
-                f"JSON解析失败: {message[:200]} from {client_id} (len={len(message)})"
+            logger.error(f"JSON解析失败: {message[:200]} from {client_id} (len={len(message)})")
+            await self.send_to_client(
+                client_id, {"type": "error", "message": "JSON格式错误", "timestamp": datetime.now(UTC).isoformat()}
             )
-            await self.send_to_client(client_id, {
-                'type': 'error',
-                'message': 'JSON格式错误',
-                'timestamp': datetime.now(UTC).isoformat()
-            })
         except Exception as e:
             logger.error(f"处理客户端消息失败 {client_id}: {e}")
-            await self.send_to_client(client_id, {
-                'type': 'error',
-                'message': '服务器内部错误',
-                'timestamp': datetime.now(UTC).isoformat()
-            })
+            await self.send_to_client(
+                client_id, {"type": "error", "message": "服务器内部错误", "timestamp": datetime.now(UTC).isoformat()}
+            )
 
     async def _handle_ping(self, client_id: str, data: dict[str, Any]):
         """处理ping消息"""
@@ -436,20 +433,15 @@ class WebSocketManager:
             if client_id in self.connections:
                 self.connections[client_id].update_heartbeat()
 
-        await self.send_to_client(client_id, {
-            'type': 'pong',
-            'timestamp': datetime.now(UTC).isoformat()
-        })
+        await self.send_to_client(client_id, {"type": "pong", "timestamp": datetime.now(UTC).isoformat()})
 
     async def _handle_subscribe_task(self, client_id: str, data: dict[str, Any]):
         """处理任务订阅消息"""
-        task_id = data.get('task_id')
+        task_id = data.get("task_id")
         if not task_id:
-            await self.send_to_client(client_id, {
-                'type': 'error',
-                'message': '缺少task_id参数',
-                'timestamp': datetime.now(UTC).isoformat()
-            })
+            await self.send_to_client(
+                client_id, {"type": "error", "message": "缺少task_id参数", "timestamp": datetime.now(UTC).isoformat()}
+            )
             return
 
         if not await self._can_access_task(client_id, task_id):
@@ -465,23 +457,19 @@ class WebSocketManager:
                     self.task_subscribers[task_id] = set()
                 self.task_subscribers[task_id].add(client_id)
 
-        await self.send_to_client(client_id, {
-            'type': 'task_subscribed',
-            'task_id': task_id,
-            'timestamp': datetime.now(UTC).isoformat()
-        })
+        await self.send_to_client(
+            client_id, {"type": "task_subscribed", "task_id": task_id, "timestamp": datetime.now(UTC).isoformat()}
+        )
 
         logger.info(f"客户端 {client_id} 订阅任务 {task_id}")
 
     async def _handle_unsubscribe_task(self, client_id: str, data: dict[str, Any]):
         """处理取消任务订阅消息"""
-        task_id = data.get('task_id')
+        task_id = data.get("task_id")
         if not task_id:
-            await self.send_to_client(client_id, {
-                'type': 'error',
-                'message': '缺少task_id参数',
-                'timestamp': datetime.now(UTC).isoformat()
-            })
+            await self.send_to_client(
+                client_id, {"type": "error", "message": "缺少task_id参数", "timestamp": datetime.now(UTC).isoformat()}
+            )
             return
 
         async with self._lock:
@@ -494,23 +482,19 @@ class WebSocketManager:
                     if not self.task_subscribers[task_id]:
                         del self.task_subscribers[task_id]
 
-        await self.send_to_client(client_id, {
-            'type': 'task_unsubscribed',
-            'task_id': task_id,
-            'timestamp': datetime.now(UTC).isoformat()
-        })
+        await self.send_to_client(
+            client_id, {"type": "task_unsubscribed", "task_id": task_id, "timestamp": datetime.now(UTC).isoformat()}
+        )
 
         logger.info(f"客户端 {client_id} 取消订阅任务 {task_id}")
 
     async def _handle_get_task_status(self, client_id: str, data: dict[str, Any]):
         """处理获取任务状态请求"""
-        task_id = data.get('task_id')
+        task_id = data.get("task_id")
         if not task_id:
-            await self.send_to_client(client_id, {
-                'type': 'error',
-                'message': '缺少task_id参数',
-                'timestamp': datetime.now(UTC).isoformat()
-            })
+            await self.send_to_client(
+                client_id, {"type": "error", "message": "缺少task_id参数", "timestamp": datetime.now(UTC).isoformat()}
+            )
             return
 
         if not await self._can_access_task(client_id, task_id):
@@ -520,31 +504,30 @@ class WebSocketManager:
         try:
             # 集成任务管理器获取实际任务状态
             from core.task_manager import task_manager
+
             if task_manager:
                 task_info = await task_manager.get_task_info(task_id)
                 # S-12：推送体不带内部异常文本
-                safe_task_info = sanitize_task_info(
-                    task_info, logger, route="ws_task_status_request", task_id=task_id
+                safe_task_info = sanitize_task_info(task_info, logger, route="ws_task_status_request", task_id=task_id)
+                await self.send_to_client(
+                    client_id,
+                    {
+                        "type": "task_status_response",
+                        "task_id": task_id,
+                        "task_info": safe_task_info,
+                        "timestamp": datetime.now(UTC).isoformat(),
+                    },
                 )
-                await self.send_to_client(client_id, {
-                    'type': 'task_status_response',
-                    'task_id': task_id,
-                    'task_info': safe_task_info,
-                    'timestamp': datetime.now(UTC).isoformat()
-                })
             else:
-                await self.send_to_client(client_id, {
-                    'type': 'error',
-                    'message': '任务管理器未初始化',
-                    'timestamp': datetime.now(UTC).isoformat()
-                })
+                await self.send_to_client(
+                    client_id,
+                    {"type": "error", "message": "任务管理器未初始化", "timestamp": datetime.now(UTC).isoformat()},
+                )
         except Exception as e:
             logger.error("获取任务状态失败 %s: %s", task_id, e)
-            await self.send_to_client(client_id, {
-                'type': 'error',
-                'message': '获取任务状态失败',
-                'timestamp': datetime.now(UTC).isoformat()
-            })
+            await self.send_to_client(
+                client_id, {"type": "error", "message": "获取任务状态失败", "timestamp": datetime.now(UTC).isoformat()}
+            )
 
     async def _heartbeat_loop(self):
         """心跳检测循环"""
@@ -593,13 +576,13 @@ class WebSocketManager:
         total_subscriptions = sum(len(subscribers) for subscribers in self.task_subscribers.values())
 
         return {
-            'active_connections': active_connections,
-            'total_task_subscriptions': total_subscriptions,
-            'unique_subscribed_tasks': len(self.task_subscribers),
-            'heartbeat_interval': self.heartbeat_interval,
-            'connection_timeout': self.connection_timeout,
-            'running': self._running,
-            'timestamp': current_time.isoformat()
+            "active_connections": active_connections,
+            "total_task_subscriptions": total_subscriptions,
+            "unique_subscribed_tasks": len(self.task_subscribers),
+            "heartbeat_interval": self.heartbeat_interval,
+            "connection_timeout": self.connection_timeout,
+            "running": self._running,
+            "timestamp": current_time.isoformat(),
         }
 
     def get_client_info(self, client_id: str) -> dict[str, Any] | None:
@@ -607,23 +590,26 @@ class WebSocketManager:
         if client_id in self.connections:
             connection = self.connections[client_id]
             return {
-                'client_id': client_id,
-                'user_id': connection.user_id,
-                'is_admin': connection.is_admin,
-                'connected_at': connection.connected_at.isoformat(),
-                'last_heartbeat': connection.last_heartbeat.isoformat(),
-                'subscribed_tasks': list(connection.subscribed_tasks),
-                'is_active': connection.is_active
+                "client_id": client_id,
+                "user_id": connection.user_id,
+                "is_admin": connection.is_admin,
+                "connected_at": connection.connected_at.isoformat(),
+                "last_heartbeat": connection.last_heartbeat.isoformat(),
+                "subscribed_tasks": list(connection.subscribed_tasks),
+                "is_active": connection.is_active,
             }
         return None
 
+
 # 全局WebSocket管理器实例
 websocket_manager = WebSocketManager()
+
 
 async def init_websocket_manager():
     """初始化WebSocket管理器"""
     await websocket_manager.start()
     logger.info("全局WebSocket管理器初始化完成")
+
 
 async def shutdown_websocket_manager():
     """关闭WebSocket管理器"""

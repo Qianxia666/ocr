@@ -97,14 +97,7 @@ def _is_allowed_host(host: str, entries: Iterable[str]) -> bool:
 
 def is_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     """公网地址判定：私有 / 回环 / 链路本地 / 保留 / 组播 / 未指定一律为 False。"""
-    if (
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_reserved
-        or ip.is_multicast
-        or ip.is_unspecified
-    ):
+    if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
         return False
     is_global = getattr(ip, "is_global", None)
     return True if is_global is None else bool(is_global)
@@ -191,9 +184,7 @@ def validate_api_base_url(
 
     scheme = (parts.scheme or "").lower()
     if scheme not in {"http", "https"}:
-        raise UnsafeAPIBaseURLError(
-            f"OCR API base_url 只允许 http(s)，实际 scheme={scheme or '(空)'}"
-        )
+        raise UnsafeAPIBaseURLError(f"OCR API base_url 只允许 http(s)，实际 scheme={scheme or '(空)'}")
 
     if not host:
         raise UnsafeAPIBaseURLError("OCR API base_url 缺少主机名")
@@ -203,13 +194,9 @@ def validate_api_base_url(
 
     if scheme == "http":
         if not http_enabled:
-            raise UnsafeAPIBaseURLError(
-                "生产默认只允许 https；本地 http 开发需显式设置 ALLOW_HTTP_API_BASE_URL=1"
-            )
+            raise UnsafeAPIBaseURLError("生产默认只允许 https；本地 http 开发需显式设置 ALLOW_HTTP_API_BASE_URL=1")
         if not is_loopback_target:
-            raise UnsafeAPIBaseURLError(
-                f"即使开启 http，也只允许回环地址（本地开发），拒绝: {host}"
-            )
+            raise UnsafeAPIBaseURLError(f"即使开启 http，也只允许回环地址（本地开发），拒绝: {host}")
 
     if ip is not None:
         if not is_public_ip(ip):
@@ -222,16 +209,12 @@ def validate_api_base_url(
     # 回环 + 显式 http 开发开关：跳过白名单（本地 LLM 没有稳定域名）
     if not (scheme == "http" and http_enabled and is_loopback_target):
         if not _is_allowed_host(host, entries):
-            raise UnsafeAPIBaseURLError(
-                f"host 不在白名单: {host}（如需新增，写入 ALLOWED_API_BASE_HOSTS，逗号分隔）"
-            )
+            raise UnsafeAPIBaseURLError(f"host 不在白名单: {host}（如需新增，写入 ALLOWED_API_BASE_HOSTS，逗号分隔）")
         if resolve:
             addresses = _resolve_host(host)
             if addresses:
                 unsafe = [str(addr) for addr in addresses if not is_public_ip(addr)]
                 if unsafe:
-                    raise UnsafeAPIBaseURLError(
-                        f"域名 {host} 解析到非公网地址，拒绝: {unsafe[:3]}"
-                    )
+                    raise UnsafeAPIBaseURLError(f"域名 {host} 解析到非公网地址，拒绝: {unsafe[:3]}")
 
     return raw

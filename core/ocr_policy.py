@@ -72,9 +72,7 @@ def build_ocr_request_config(
     """
     settings = api_config or {}
 
-    api_base_url = validate_api_base_url(
-        str(settings.get("api_base_url") or default_base_url).strip()
-    )
+    api_base_url = validate_api_base_url(str(settings.get("api_base_url") or default_base_url).strip())
     api_key = str(settings.get("api_key") or "").strip()
     model = str(settings.get("model") or default_model).strip()
     retry_delay = _as_positive_float(settings.get("retry_delay"), default_retry_delay)

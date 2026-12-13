@@ -1,4 +1,3 @@
-
 import asyncio
 import contextlib
 import gc
@@ -14,9 +13,11 @@ import psutil
 
 logger = logging.getLogger(__name__)
 
+
 @dataclass
 class SystemMetrics:
     """系统指标数据类"""
+
     timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
 
     # CPU指标
@@ -50,40 +51,38 @@ class SystemMetrics:
     def to_dict(self) -> dict[str, Any]:
         """转换为字典"""
         return {
-            'timestamp': self.timestamp.isoformat(),
-            'cpu': {
-                'percent': self.cpu_percent,
-                'count': self.cpu_count,
-                'load_average': self.load_average
+            "timestamp": self.timestamp.isoformat(),
+            "cpu": {"percent": self.cpu_percent, "count": self.cpu_count, "load_average": self.load_average},
+            "memory": {
+                "total_mb": round(self.memory_total / 1024 / 1024, 2),
+                "available_mb": round(self.memory_available / 1024 / 1024, 2),
+                "used_mb": round(self.memory_used / 1024 / 1024, 2),
+                "percent": self.memory_percent,
             },
-            'memory': {
-                'total_mb': round(self.memory_total / 1024 / 1024, 2),
-                'available_mb': round(self.memory_available / 1024 / 1024, 2),
-                'used_mb': round(self.memory_used / 1024 / 1024, 2),
-                'percent': self.memory_percent
+            "disk": {
+                "total_gb": round(self.disk_total / 1024 / 1024 / 1024, 2),
+                "used_gb": round(self.disk_used / 1024 / 1024 / 1024, 2),
+                "free_gb": round(self.disk_free / 1024 / 1024 / 1024, 2),
+                "percent": self.disk_percent,
             },
-            'disk': {
-                'total_gb': round(self.disk_total / 1024 / 1024 / 1024, 2),
-                'used_gb': round(self.disk_used / 1024 / 1024 / 1024, 2),
-                'free_gb': round(self.disk_free / 1024 / 1024 / 1024, 2),
-                'percent': self.disk_percent
+            "network": {
+                "bytes_sent": self.network_bytes_sent,
+                "bytes_recv": self.network_bytes_recv,
+                "packets_sent": self.network_packets_sent,
+                "packets_recv": self.network_packets_recv,
             },
-            'network': {
-                'bytes_sent': self.network_bytes_sent,
-                'bytes_recv': self.network_bytes_recv,
-                'packets_sent': self.network_packets_sent,
-                'packets_recv': self.network_packets_recv
+            "process": {
+                "count": self.process_count,
+                "thread_count": self.thread_count,
+                "file_descriptors": self.file_descriptors,
             },
-            'process': {
-                'count': self.process_count,
-                'thread_count': self.thread_count,
-                'file_descriptors': self.file_descriptors
-            }
         }
+
 
 @dataclass
 class APIMetrics:
     """API指标数据类"""
+
     endpoint: str
     method: str = "GET"
     response_time: float = 0.0
@@ -95,27 +94,31 @@ class APIMetrics:
     def to_dict(self) -> dict[str, Any]:
         """转换为字典"""
         return {
-            'endpoint': self.endpoint,
-            'method': self.method,
-            'response_time': self.response_time,
-            'status_code': self.status_code,
-            'success': self.success,
-            'error_message': self.error_message,
-            'timestamp': self.timestamp.isoformat()
+            "endpoint": self.endpoint,
+            "method": self.method,
+            "response_time": self.response_time,
+            "status_code": self.status_code,
+            "success": self.success,
+            "error_message": self.error_message,
+            "timestamp": self.timestamp.isoformat(),
         }
+
 
 @dataclass
 class AlertThreshold:
     """告警阈值配置"""
+
     metric_name: str
     warning_threshold: float
     critical_threshold: float
     enabled: bool = True
     callback: Callable | None = None
 
+
 @dataclass
 class AlertEvent:
     """告警事件"""
+
     alert_id: str
     metric_name: str
     level: str  # warning, critical
@@ -128,25 +131,28 @@ class AlertEvent:
     def to_dict(self) -> dict[str, Any]:
         """转换为字典"""
         return {
-            'alert_id': self.alert_id,
-            'metric_name': self.metric_name,
-            'level': self.level,
-            'current_value': self.current_value,
-            'threshold': self.threshold,
-            'message': self.message,
-            'timestamp': self.timestamp.isoformat(),
-            'resolved': self.resolved
+            "alert_id": self.alert_id,
+            "metric_name": self.metric_name,
+            "level": self.level,
+            "current_value": self.current_value,
+            "threshold": self.threshold,
+            "message": self.message,
+            "timestamp": self.timestamp.isoformat(),
+            "resolved": self.resolved,
         }
+
 
 class SystemMonitor:
     """系统监控器"""
 
-    def __init__(self,
-                 websocket_manager=None,
-                 error_handler=None,
-                 task_manager=None,
-                 monitor_interval: int = 10,
-                 history_size: int = 1000):
+    def __init__(
+        self,
+        websocket_manager=None,
+        error_handler=None,
+        task_manager=None,
+        monitor_interval: int = 10,
+        history_size: int = 1000,
+    ):
         """
         初始化系统监控器
         :param websocket_manager: WebSocket管理器
@@ -170,23 +176,25 @@ class SystemMonitor:
         self._api_metrics_history: deque = deque(maxlen=history_size)
 
         # API响应时间统计
-        self._api_stats: dict[str, dict[str, Any]] = defaultdict(lambda: {
-            'total_requests': 0,
-            'successful_requests': 0,
-            'failed_requests': 0,
-            'total_response_time': 0.0,
-            'min_response_time': float('inf'),
-            'max_response_time': 0.0,
-            'last_request_time': None
-        })
+        self._api_stats: dict[str, dict[str, Any]] = defaultdict(
+            lambda: {
+                "total_requests": 0,
+                "successful_requests": 0,
+                "failed_requests": 0,
+                "total_response_time": 0.0,
+                "min_response_time": float("inf"),
+                "max_response_time": 0.0,
+                "last_request_time": None,
+            }
+        )
 
         # 告警配置
         self._alert_thresholds = {
-            'cpu_percent': AlertThreshold('cpu_percent', 70.0, 90.0),
-            'memory_percent': AlertThreshold('memory_percent', 80.0, 95.0),
-            'disk_percent': AlertThreshold('disk_percent', 85.0, 95.0),
-            'api_response_time': AlertThreshold('api_response_time', 5000.0, 10000.0),  # 毫秒
-            'api_error_rate': AlertThreshold('api_error_rate', 10.0, 25.0),  # 百分比
+            "cpu_percent": AlertThreshold("cpu_percent", 70.0, 90.0),
+            "memory_percent": AlertThreshold("memory_percent", 80.0, 95.0),
+            "disk_percent": AlertThreshold("disk_percent", 85.0, 95.0),
+            "api_response_time": AlertThreshold("api_response_time", 5000.0, 10000.0),  # 毫秒
+            "api_error_rate": AlertThreshold("api_error_rate", 10.0, 25.0),  # 百分比
         }
 
         # 活跃告警
@@ -194,12 +202,12 @@ class SystemMonitor:
 
         # 性能统计
         self._performance_stats = {
-            'monitoring_start_time': None,
-            'total_metrics_collected': 0,
-            'total_alerts_triggered': 0,
-            'system_uptime': 0,
-            'gc_collections': 0,
-            'memory_leaks_detected': 0
+            "monitoring_start_time": None,
+            "total_metrics_collected": 0,
+            "total_alerts_triggered": 0,
+            "system_uptime": 0,
+            "gc_collections": 0,
+            "memory_leaks_detected": 0,
         }
 
         logger.info("系统监控器初始化完成")
@@ -213,11 +221,11 @@ class SystemMonitor:
     def get_statistics(self):
         """获取系统监控器统计信息"""
         return {
-            'monitoring_stats': dict(self._performance_stats),
-            'active_alerts_count': len(self._active_alerts),
-            'system_metrics_history_size': len(self._system_metrics_history),
-            'api_metrics_history_size': len(self._api_metrics_history),
-            'alert_thresholds_count': len(self._alert_thresholds)
+            "monitoring_stats": dict(self._performance_stats),
+            "active_alerts_count": len(self._active_alerts),
+            "system_metrics_history_size": len(self._system_metrics_history),
+            "api_metrics_history_size": len(self._api_metrics_history),
+            "alert_thresholds_count": len(self._alert_thresholds),
         }
 
     async def record_task_start(self, task_id: str, total_pages: int = 1):
@@ -248,7 +256,7 @@ class SystemMonitor:
             return
 
         self._running = True
-        self._performance_stats['monitoring_start_time'] = datetime.now(UTC)
+        self._performance_stats["monitoring_start_time"] = datetime.now(UTC)
 
         # 启动监控任务
         self._monitor_task = asyncio.create_task(self._monitoring_loop())
@@ -293,7 +301,7 @@ class SystemMonitor:
                 await self._cleanup_expired_data()
 
                 # 更新统计
-                self._performance_stats['total_metrics_collected'] += 1
+                self._performance_stats["total_metrics_collected"] += 1
 
                 await asyncio.sleep(self.monitor_interval)
 
@@ -302,10 +310,7 @@ class SystemMonitor:
             except Exception as e:
                 logger.error(f"监控循环异常: {e}")
                 if self.error_handler:
-                    await self.error_handler.handle_error(
-                        exception=e,
-                        operation="system_monitoring"
-                    )
+                    await self.error_handler.handle_error(exception=e, operation="system_monitoring")
                 await asyncio.sleep(5)  # 错误恢复延迟
 
     async def _collect_system_metrics(self) -> SystemMetrics:
@@ -318,7 +323,7 @@ class SystemMonitor:
             # 负载平均值（仅在Unix系统上可用）
             load_average = []
             try:
-                if hasattr(os, 'getloadavg'):
+                if hasattr(os, "getloadavg"):
                     load_average = list(os.getloadavg())
             except (OSError, AttributeError):
                 pass
@@ -327,7 +332,7 @@ class SystemMonitor:
             memory = psutil.virtual_memory()
 
             # 磁盘指标
-            disk = psutil.disk_usage('/')
+            disk = psutil.disk_usage("/")
 
             # 网络指标
             network = psutil.net_io_counters()
@@ -361,21 +366,22 @@ class SystemMonitor:
                 network_packets_recv=network.packets_recv,
                 process_count=process_count,
                 thread_count=thread_count,
-                file_descriptors=file_descriptors
+                file_descriptors=file_descriptors,
             )
-
 
         except Exception as e:
             logger.error(f"收集系统指标失败: {e}")
             return SystemMetrics()  # 返回空指标
 
-    async def record_api_metrics(self,
-                                endpoint: str,
-                                method: str = "GET",
-                                response_time: float = 0.0,
-                                status_code: int = 200,
-                                success: bool = True,
-                                error_message: str | None = None):
+    async def record_api_metrics(
+        self,
+        endpoint: str,
+        method: str = "GET",
+        response_time: float = 0.0,
+        status_code: int = 200,
+        success: bool = True,
+        error_message: str | None = None,
+    ):
         """记录API指标"""
         try:
             # 创建API指标
@@ -385,7 +391,7 @@ class SystemMonitor:
                 response_time=response_time,
                 status_code=status_code,
                 success=success,
-                error_message=error_message
+                error_message=error_message,
             )
 
             # 添加到历史记录
@@ -393,18 +399,18 @@ class SystemMonitor:
 
             # 更新统计信息
             stats = self._api_stats[endpoint]
-            stats['total_requests'] += 1
-            stats['total_response_time'] += response_time
-            stats['last_request_time'] = datetime.now(UTC)
+            stats["total_requests"] += 1
+            stats["total_response_time"] += response_time
+            stats["last_request_time"] = datetime.now(UTC)
 
             if success:
-                stats['successful_requests'] += 1
+                stats["successful_requests"] += 1
             else:
-                stats['failed_requests'] += 1
+                stats["failed_requests"] += 1
 
             # 更新响应时间统计
-            stats['min_response_time'] = min(stats['min_response_time'], response_time)
-            stats['max_response_time'] = max(stats['max_response_time'], response_time)
+            stats["min_response_time"] = min(stats["min_response_time"], response_time)
+            stats["max_response_time"] = max(stats["max_response_time"], response_time)
 
         except Exception as e:
             logger.error(f"记录API指标失败: {e}")
@@ -414,23 +420,17 @@ class SystemMonitor:
         try:
             # 检查CPU使用率
             await self._check_metric_threshold(
-                'cpu_percent',
-                metrics.cpu_percent,
-                f"CPU使用率: {metrics.cpu_percent:.1f}%"
+                "cpu_percent", metrics.cpu_percent, f"CPU使用率: {metrics.cpu_percent:.1f}%"
             )
 
             # 检查内存使用率
             await self._check_metric_threshold(
-                'memory_percent',
-                metrics.memory_percent,
-                f"内存使用率: {metrics.memory_percent:.1f}%"
+                "memory_percent", metrics.memory_percent, f"内存使用率: {metrics.memory_percent:.1f}%"
             )
 
             # 检查磁盘使用率
             await self._check_metric_threshold(
-                'disk_percent',
-                metrics.disk_percent,
-                f"磁盘使用率: {metrics.disk_percent:.1f}%"
+                "disk_percent", metrics.disk_percent, f"磁盘使用率: {metrics.disk_percent:.1f}%"
             )
 
         except Exception as e:
@@ -439,25 +439,20 @@ class SystemMonitor:
     async def _check_api_alerts(self):
         """检查API告警"""
         try:
-
             for endpoint, stats in self._api_stats.items():
-                if stats['total_requests'] == 0:
+                if stats["total_requests"] == 0:
                     continue
 
                 # 检查API响应时间
-                avg_response_time = stats['total_response_time'] / stats['total_requests']
+                avg_response_time = stats["total_response_time"] / stats["total_requests"]
                 await self._check_metric_threshold(
-                    'api_response_time',
-                    avg_response_time,
-                    f"API {endpoint} 平均响应时间: {avg_response_time:.2f}ms"
+                    "api_response_time", avg_response_time, f"API {endpoint} 平均响应时间: {avg_response_time:.2f}ms"
                 )
 
                 # 检查API错误率
-                error_rate = (stats['failed_requests'] / stats['total_requests']) * 100
+                error_rate = (stats["failed_requests"] / stats["total_requests"]) * 100
                 await self._check_metric_threshold(
-                    'api_error_rate',
-                    error_rate,
-                    f"API {endpoint} 错误率: {error_rate:.1f}%"
+                    "api_error_rate", error_rate, f"API {endpoint} 错误率: {error_rate:.1f}%"
                 )
 
         except Exception as e:
@@ -477,20 +472,19 @@ class SystemMonitor:
         # 检查是否需要触发告警
         if current_value >= threshold_config.critical_threshold:
             await self._trigger_alert(
-                alert_key, metric_name, 'critical',
-                current_value, threshold_config.critical_threshold, message
+                alert_key, metric_name, "critical", current_value, threshold_config.critical_threshold, message
             )
         elif current_value >= threshold_config.warning_threshold:
             await self._trigger_alert(
-                alert_key, metric_name, 'warning',
-                current_value, threshold_config.warning_threshold, message
+                alert_key, metric_name, "warning", current_value, threshold_config.warning_threshold, message
             )
         else:
             # 检查是否需要解决告警
             await self._resolve_alert(alert_key)
 
-    async def _trigger_alert(self, alert_key: str, metric_name: str, level: str,
-                           current_value: float, threshold: float, message: str):
+    async def _trigger_alert(
+        self, alert_key: str, metric_name: str, level: str, current_value: float, threshold: float, message: str
+    ):
         """触发告警"""
         try:
             # 检查是否已存在相同告警
@@ -504,11 +498,11 @@ class SystemMonitor:
                 level=level,
                 current_value=current_value,
                 threshold=threshold,
-                message=message
+                message=message,
             )
 
             self._active_alerts[alert_key] = alert_event
-            self._performance_stats['total_alerts_triggered'] += 1
+            self._performance_stats["total_alerts_triggered"] += 1
 
             # 发送告警通知
             await self._send_alert_notification(alert_event)
@@ -554,13 +548,13 @@ class SystemMonitor:
 
             # 构建监控消息
             monitoring_message = {
-                'type': 'system_monitoring_update',
-                'system_metrics': metrics.to_dict(),
-                'api_statistics': self._get_api_statistics(),
-                'task_queue_status': await self._get_task_queue_status(),
-                'active_alerts': [alert.to_dict() for alert in self._active_alerts.values()],
-                'performance_stats': self._get_performance_stats(),
-                'timestamp': datetime.now(UTC).isoformat()
+                "type": "system_monitoring_update",
+                "system_metrics": metrics.to_dict(),
+                "api_statistics": self._get_api_statistics(),
+                "task_queue_status": await self._get_task_queue_status(),
+                "active_alerts": [alert.to_dict() for alert in self._active_alerts.values()],
+                "performance_stats": self._get_performance_stats(),
+                "timestamp": datetime.now(UTC).isoformat(),
             }
 
             # 广播监控数据
@@ -576,9 +570,9 @@ class SystemMonitor:
                 return
 
             alert_message = {
-                'type': 'system_alert',
-                'alert': alert_event.to_dict(),
-                'timestamp': datetime.now(UTC).isoformat()
+                "type": "system_alert",
+                "alert": alert_event.to_dict(),
+                "timestamp": datetime.now(UTC).isoformat(),
             }
 
             await self.websocket_manager.broadcast(alert_message, require_admin=True)
@@ -593,9 +587,9 @@ class SystemMonitor:
                 return
 
             resolved_message = {
-                'type': 'system_alert_resolved',
-                'alert': alert_event.to_dict(),
-                'timestamp': datetime.now(UTC).isoformat()
+                "type": "system_alert_resolved",
+                "alert": alert_event.to_dict(),
+                "timestamp": datetime.now(UTC).isoformat(),
             }
 
             await self.websocket_manager.broadcast(resolved_message, require_admin=True)
@@ -620,21 +614,21 @@ class SystemMonitor:
         api_stats = {}
 
         for endpoint, stats in self._api_stats.items():
-            if stats['total_requests'] == 0:
+            if stats["total_requests"] == 0:
                 continue
 
-            avg_response_time = stats['total_response_time'] / stats['total_requests']
-            success_rate = (stats['successful_requests'] / stats['total_requests']) * 100
+            avg_response_time = stats["total_response_time"] / stats["total_requests"]
+            success_rate = (stats["successful_requests"] / stats["total_requests"]) * 100
 
             api_stats[endpoint] = {
-                'total_requests': stats['total_requests'],
-                'successful_requests': stats['successful_requests'],
-                'failed_requests': stats['failed_requests'],
-                'success_rate': round(success_rate, 2),
-                'avg_response_time': round(avg_response_time, 2),
-                'min_response_time': stats['min_response_time'] if stats['min_response_time'] != float('inf') else 0,
-                'max_response_time': stats['max_response_time'],
-                'last_request_time': stats['last_request_time'].isoformat() if stats['last_request_time'] else None
+                "total_requests": stats["total_requests"],
+                "successful_requests": stats["successful_requests"],
+                "failed_requests": stats["failed_requests"],
+                "success_rate": round(success_rate, 2),
+                "avg_response_time": round(avg_response_time, 2),
+                "min_response_time": stats["min_response_time"] if stats["min_response_time"] != float("inf") else 0,
+                "max_response_time": stats["max_response_time"],
+                "last_request_time": stats["last_request_time"].isoformat() if stats["last_request_time"] else None,
             }
 
         return api_stats
@@ -644,13 +638,13 @@ class SystemMonitor:
         current_time = datetime.now(UTC)
 
         # 计算系统运行时间
-        if self._performance_stats['monitoring_start_time']:
-            uptime = (current_time - self._performance_stats['monitoring_start_time']).total_seconds()
-            self._performance_stats['system_uptime'] = uptime
+        if self._performance_stats["monitoring_start_time"]:
+            uptime = (current_time - self._performance_stats["monitoring_start_time"]).total_seconds()
+            self._performance_stats["system_uptime"] = uptime
 
         # 获取垃圾回收统计
         gc_stats = gc.get_stats()
-        self._performance_stats['gc_collections'] = sum(stat['collections'] for stat in gc_stats)
+        self._performance_stats["gc_collections"] = sum(stat["collections"] for stat in gc_stats)
 
         return dict(self._performance_stats)
 
@@ -661,30 +655,29 @@ class SystemMonitor:
             cleanup_threshold = current_time - timedelta(hours=24)
 
             # 清理过期的API指标
-            while (self._api_metrics_history and
-                   self._api_metrics_history[0].timestamp < cleanup_threshold):
+            while self._api_metrics_history and self._api_metrics_history[0].timestamp < cleanup_threshold:
                 self._api_metrics_history.popleft()
 
             # 清理过期的系统指标
-            while (self._system_metrics_history and
-                   self._system_metrics_history[0].timestamp < cleanup_threshold):
+            while self._system_metrics_history and self._system_metrics_history[0].timestamp < cleanup_threshold:
                 self._system_metrics_history.popleft()
 
             # 重置API统计（保留最近1小时的数据）
             reset_threshold = current_time - timedelta(hours=1)
             for _endpoint, stats in list(self._api_stats.items()):
-                if (stats['last_request_time'] and
-                    stats['last_request_time'] < reset_threshold):
+                if stats["last_request_time"] and stats["last_request_time"] < reset_threshold:
                     # 重置统计但保留结构
-                    stats.update({
-                        'total_requests': 0,
-                        'successful_requests': 0,
-                        'failed_requests': 0,
-                        'total_response_time': 0.0,
-                        'min_response_time': float('inf'),
-                        'max_response_time': 0.0,
-                        'last_request_time': None
-                    })
+                    stats.update(
+                        {
+                            "total_requests": 0,
+                            "successful_requests": 0,
+                            "failed_requests": 0,
+                            "total_response_time": 0.0,
+                            "min_response_time": float("inf"),
+                            "max_response_time": 0.0,
+                            "last_request_time": None,
+                        }
+                    )
 
         except Exception as e:
             logger.error(f"清理过期数据失败: {e}")
@@ -696,10 +689,10 @@ class SystemMonitor:
 
         latest_metrics = self._system_metrics_history[-1]
         return {
-            'system_metrics': latest_metrics.to_dict(),
-            'api_statistics': self._get_api_statistics(),
-            'active_alerts': [alert.to_dict() for alert in self._active_alerts.values()],
-            'performance_stats': self._get_performance_stats()
+            "system_metrics": latest_metrics.to_dict(),
+            "api_statistics": self._get_api_statistics(),
+            "active_alerts": [alert.to_dict() for alert in self._active_alerts.values()],
+            "performance_stats": self._get_performance_stats(),
         }
 
     def get_metrics_history(self, hours: int = 1) -> list[dict[str, Any]]:
@@ -733,16 +726,16 @@ class SystemMonitor:
     def get_alert_status(self) -> dict[str, Any]:
         """获取告警状态"""
         return {
-            'active_alerts': [alert.to_dict() for alert in self._active_alerts.values()],
-            'alert_thresholds': {
+            "active_alerts": [alert.to_dict() for alert in self._active_alerts.values()],
+            "alert_thresholds": {
                 name: {
-                    'warning_threshold': threshold.warning_threshold,
-                    'critical_threshold': threshold.critical_threshold,
-                    'enabled': threshold.enabled
+                    "warning_threshold": threshold.warning_threshold,
+                    "critical_threshold": threshold.critical_threshold,
+                    "enabled": threshold.enabled,
                 }
                 for name, threshold in self._alert_thresholds.items()
             },
-            'total_alerts_triggered': self._performance_stats['total_alerts_triggered']
+            "total_alerts_triggered": self._performance_stats["total_alerts_triggered"],
         }
 
     async def force_gc(self):
@@ -755,8 +748,10 @@ class SystemMonitor:
             logger.error(f"强制垃圾回收失败: {e}")
             return 0
 
+
 # 全局系统监控器实例
 system_monitor: SystemMonitor | None = None
+
 
 async def init_system_monitor(websocket_manager=None, error_handler=None, task_manager=None):
     """初始化全局系统监控器"""
@@ -765,6 +760,7 @@ async def init_system_monitor(websocket_manager=None, error_handler=None, task_m
         system_monitor = SystemMonitor(websocket_manager, error_handler, task_manager)
         await system_monitor.start()
         logger.info("全局系统监控器初始化完成")
+
 
 async def shutdown_system_monitor():
     """关闭全局系统监控器"""

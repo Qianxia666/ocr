@@ -1,4 +1,5 @@
 """针对已修复缺陷的回归测试。"""
+
 import sqlite3
 from pathlib import Path
 
@@ -137,8 +138,7 @@ async def test_duplicate_redemption_is_blocked_by_db_constraint(tmp_path: Path):
     async with db.get_connection() as conn:
         with pytest.raises(sqlite3.IntegrityError):
             await conn.execute(
-                "INSERT INTO redemption_history (user_id, code, pages_granted, redeemed_at) "
-                "VALUES (?, ?, ?, ?)",
+                "INSERT INTO redemption_history (user_id, code, pages_granted, redeemed_at) VALUES (?, ?, ?, ?)",
                 (uid, code, 5, "2026-01-01T00:00:00+00:00"),
             )
             await conn.commit()

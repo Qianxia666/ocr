@@ -1,4 +1,5 @@
 """Password hashing helpers with bcrypt preference and a secure stdlib fallback."""
+
 from __future__ import annotations
 
 import base64
@@ -43,7 +44,7 @@ def verify_password(password: str, encoded: str) -> bool:
 
     if encoded.startswith(_SCRYPT_PREFIX):
         try:
-            payload = encoded[len(_SCRYPT_PREFIX):]
+            payload = encoded[len(_SCRYPT_PREFIX) :]
             salt_text, digest_text = payload.split("$", 1)
             salt = base64.urlsafe_b64decode(salt_text.encode())
             expected = base64.urlsafe_b64decode(digest_text.encode())
@@ -62,7 +63,7 @@ def verify_password(password: str, encoded: str) -> bool:
         # 超长密码使用 sha256 预摘要；短密码仍按原文校验（理论上不会出现，
         # 但保留兼容性，避免因输入长度变化导致误判）。
         try:
-            return _bcrypt.checkpw(candidate, encoded[len(_BCRYPT_SHA256_PREFIX):].encode("utf-8"))
+            return _bcrypt.checkpw(candidate, encoded[len(_BCRYPT_SHA256_PREFIX) :].encode("utf-8"))
         except (ValueError, TypeError):
             return False
 

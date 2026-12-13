@@ -81,11 +81,7 @@ def parse_markdown_content(raw: str) -> str:
     cleaned = raw.strip()
     if cleaned.startswith("```") and cleaned.endswith("```"):
         lines = cleaned.splitlines()
-        cleaned = (
-            "\n".join(lines[1:-1]).strip()
-            if len(lines) >= 2
-            else cleaned.strip("`").strip()
-        )
+        cleaned = "\n".join(lines[1:-1]).strip() if len(lines) >= 2 else cleaned.strip("`").strip()
 
         lowered = cleaned.lower()
         if lowered.startswith("json"):
@@ -223,7 +219,7 @@ def _classify_http_error(status_code: int, detail: str) -> OCRServiceError:
 def _compute_retry_delay(base_delay: float, attempt_index: int) -> float:
     jitter = random.uniform(0.0, 0.3)
     max_delay = min(60.0, max(base_delay * 10, 1.0))
-    return min(max_delay, (2 ** attempt_index) * max(base_delay, 0.1) + jitter)
+    return min(max_delay, (2**attempt_index) * max(base_delay, 0.1) + jitter)
 
 
 async def request_ocr_markdown(
@@ -246,13 +242,9 @@ async def request_ocr_markdown(
     # 段一律拒绝并记 ERROR，**不静默降级**到默认域名（否则会把 Bearer api_key
     # 悄悄发往另一个地址）。异常类型与其它出网点一致，便于上层统一处理。
     try:
-        config.api_base_url = validate_api_base_url(
-            str(config.api_base_url or "").strip()
-        )
+        config.api_base_url = validate_api_base_url(str(config.api_base_url or "").strip())
     except UnsafeAPIBaseURLError as exc:
-        _logger.error(
-            "S2-05 拒绝出网：OCR 请求终点的 api_base_url 未通过安全校验: %s", exc
-        )
+        _logger.error("S2-05 拒绝出网：OCR 请求终点的 api_base_url 未通过安全校验: %s", exc)
         raise
 
     config.max_retries = max(config.max_retries, 1)

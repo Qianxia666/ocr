@@ -50,9 +50,7 @@ def register_system_routes(
         try:
             require_task_manager()
         except HTTPException as exc:
-            logger.warning(
-                "health_check route=health_check dependency_unavailable detail=%s", exc.detail
-            )
+            logger.warning("health_check route=health_check dependency_unavailable detail=%s", exc.detail)
             return JSONResponse(
                 status_code=exc.status_code,
                 content={"status": "unhealthy", "reason": "服务未就绪"},

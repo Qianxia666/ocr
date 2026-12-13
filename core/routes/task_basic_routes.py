@@ -288,9 +288,7 @@ def register_task_basic_routes(
             try:
                 page_count, _ = await asyncio.to_thread(check_pdf_info, tmp_file_path)
             except Exception as exc:
-                logger.warning(
-                    "task_basic_pdf_api_inspection_failed filename=%s error=%s", file.filename, exc
-                )
+                logger.warning("task_basic_pdf_api_inspection_failed filename=%s error=%s", file.filename, exc)
                 raise HTTPException(status_code=400, detail="invalid pdf") from exc
             if page_count <= 0:
                 raise HTTPException(status_code=400, detail="invalid pdf")
@@ -343,9 +341,7 @@ def register_task_basic_routes(
         try:
             user, task_info = await _require_task_access(request, task_id)
             # S-12：内部异常文本只进日志，响应体回固定文案
-            safe_task_info = sanitize_task_info(
-                task_info, logger, route="get_task_info_api", user_id=user.get("id")
-            )
+            safe_task_info = sanitize_task_info(task_info, logger, route="get_task_info_api", user_id=user.get("id"))
             return JSONResponse({"status": "success", "data": safe_task_info})
         except HTTPException:
             raise
@@ -386,13 +382,9 @@ def register_task_basic_routes(
 
         try:
             user = await auth_manager.require_user(request)
-            tasks = await task_model.get_recent_tasks(
-                limit=limit, offset=offset, user_id=user["id"], status=status
-            )
+            tasks = await task_model.get_recent_tasks(limit=limit, offset=offset, user_id=user["id"], status=status)
             # S-12：内部异常文本只进日志，响应体回固定文案
-            safe_tasks = sanitize_task_list(
-                tasks, logger, route="get_tasks_list_api", user_id=user.get("id")
-            )
+            safe_tasks = sanitize_task_list(tasks, logger, route="get_tasks_list_api", user_id=user.get("id"))
             return JSONResponse({"status": "success", "data": safe_tasks})
         except HTTPException:
             raise
@@ -415,10 +407,14 @@ def register_task_basic_routes(
             await auth_manager.require_admin(request)
             stats = await task_manager.get_system_stats()
             websocket_stats = websocket_manager.get_connection_stats() if websocket_manager else {}
-            return JSONResponse(content=jsonable_encoder({
-                "status": "success",
-                "data": {"task_system": stats, "websocket": websocket_stats},
-            }))
+            return JSONResponse(
+                content=jsonable_encoder(
+                    {
+                        "status": "success",
+                        "data": {"task_system": stats, "websocket": websocket_stats},
+                    }
+                )
+            )
         except HTTPException:
             raise
         except Exception as exc:

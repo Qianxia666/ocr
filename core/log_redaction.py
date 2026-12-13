@@ -5,6 +5,7 @@
 
 只做脱敏，不改动传入的 dict（返回新对象），保证调用方仍然持有真实配置。
 """
+
 from typing import Any
 
 # 命中即视为敏感键；用子串匹配以覆盖 api_key / APIKEY / access_token 等变体

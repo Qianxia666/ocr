@@ -105,6 +105,4 @@ async def test_use_token_hides_internal_exception_text(tmp_path, monkeypatch):
     assert message == "使用失败，请稍后重试", f"对外文案泄漏内部信息: {message!r}"
     for fragment in ("sqlite3", "/var/secret", "locked", "Traceback"):
         assert fragment not in message
-    assert (
-        await _used_count(db, "SELECT used_count FROM registration_tokens WHERE token = ?", "leak-token") == 0
-    )
+    assert await _used_count(db, "SELECT used_count FROM registration_tokens WHERE token = ?", "leak-token") == 0

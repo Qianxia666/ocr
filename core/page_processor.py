@@ -20,11 +20,14 @@ from models.database import page_batch_model, page_result_model, task_model
 
 logger = logging.getLogger(__name__)
 
+
 class PageStrategy(Enum):
     """分页策略枚举"""
-    AUTO = "auto"        # 自动策略
-    FIXED = "fixed"      # 固定大小
+
+    AUTO = "auto"  # 自动策略
+    FIXED = "fixed"  # 固定大小
     ADAPTIVE = "adaptive"  # 自适应策略
+
 
 class PageProcessor:
     """分页处理核心类 - 智能分页策略和并行处理"""
@@ -40,16 +43,16 @@ class PageProcessor:
         # 保存静态API配置
         self.api_config = api_config or {}
 
-        self._fallback_max_concurrent_pages = self.api_config.get('concurrency', 5)
-        self._fallback_batch_size = self.api_config.get('batch_size', 4)
-        self._fallback_pdf_dpi = self.api_config.get('pdf_dpi', 200)
+        self._fallback_max_concurrent_pages = self.api_config.get("concurrency", 5)
+        self._fallback_batch_size = self.api_config.get("batch_size", 4)
+        self._fallback_pdf_dpi = self.api_config.get("pdf_dpi", 200)
 
         # 固定配置(不会变化的)
         try:
-            self.retry_delay = max(float(self.api_config.get('retry_delay', 0.5)), 0.1)
+            self.retry_delay = max(float(self.api_config.get("retry_delay", 0.5)), 0.1)
         except (TypeError, ValueError):
             self.retry_delay = 0.5
-        self.health_check_interval = self.api_config.get('health_check_interval', 300)
+        self.health_check_interval = self.api_config.get("health_check_interval", 300)
 
         # 会话管理
         self._session = None  # 延迟创建 aiohttp.ClientSession
@@ -73,22 +76,22 @@ class PageProcessor:
     @property
     def max_concurrent_pages(self) -> int:
         return self._get_runtime_positive_int(
-            'concurrency',
-            int(self.api_config.get('concurrency', self._fallback_max_concurrent_pages)),
+            "concurrency",
+            int(self.api_config.get("concurrency", self._fallback_max_concurrent_pages)),
         )
 
     @property
     def default_batch_size(self) -> int:
         return self._get_runtime_positive_int(
-            'batch_size',
-            int(self.api_config.get('batch_size', self._fallback_batch_size)),
+            "batch_size",
+            int(self.api_config.get("batch_size", self._fallback_batch_size)),
         )
 
     @property
     def pdf_dpi(self) -> int:
         return self._get_runtime_positive_int(
-            'pdf_dpi',
-            int(self.api_config.get('pdf_dpi', self._fallback_pdf_dpi)),
+            "pdf_dpi",
+            int(self.api_config.get("pdf_dpi", self._fallback_pdf_dpi)),
             minimum=72,
         )
 
@@ -96,7 +99,7 @@ class PageProcessor:
     def max_retries(self) -> int:
         """动态获取最大重试次数"""
         if self._runtime_config:
-            retries = getattr(self._runtime_config, 'max_retries', 3)
+            retries = getattr(self._runtime_config, "max_retries", 3)
             logger.debug(f"从runtime_config读取max_retries: {retries}")
             return retries
         return 3
@@ -112,11 +115,11 @@ class PageProcessor:
         """获取任务的日志前缀（包含文件名）"""
         try:
             task_data = await task_model.get_task(task_id)
-            if task_data and task_data.get('file_name'):
+            if task_data and task_data.get("file_name"):
                 return f"[{task_data['file_name']}] "
         except Exception as exc:
             logger.debug(f"获取任务日志前缀失败 task_id={task_id}: {exc}")
-        return ''
+        return ""
 
     def calculate_page_strategy(self, task_id: str, total_pages: int, file_size: int) -> dict[str, Any]:
         """
@@ -130,58 +133,64 @@ class PageProcessor:
 
         # 基础策略配置
         strategy = {
-            'type': PageStrategy.AUTO,
-            'batch_size': self.default_batch_size,
-            'max_concurrent_batches': 2,
-            'priority_pages': [],  # 优先处理的页面
-            'estimated_time_per_page': 3.0,  # 每页预估时间（秒）
-            'memory_optimization': False
+            "type": PageStrategy.AUTO,
+            "batch_size": self.default_batch_size,
+            "max_concurrent_batches": 2,
+            "priority_pages": [],  # 优先处理的页面
+            "estimated_time_per_page": 3.0,  # 每页预估时间（秒）
+            "memory_optimization": False,
         }
 
         # 根据文件大小调整策略
         if file_size_mb > 100:  # 大文件（>100MB）
-            strategy.update({
-                'type': PageStrategy.ADAPTIVE,
-                'batch_size': 2,  # 小批次
-                'max_concurrent_batches': 1,  # 减少并发
-                'memory_optimization': True,
-                'estimated_time_per_page': 4.0
-            })
+            strategy.update(
+                {
+                    "type": PageStrategy.ADAPTIVE,
+                    "batch_size": 2,  # 小批次
+                    "max_concurrent_batches": 1,  # 减少并发
+                    "memory_optimization": True,
+                    "estimated_time_per_page": 4.0,
+                }
+            )
             logger.info(f"任务 {task_id} 使用大文件策略: 批次大小=2")
 
         elif file_size_mb < 10:  # 小文件（<10MB）
-            strategy.update({
-                'type': PageStrategy.FIXED,
-                'batch_size': min(8, total_pages),  # 大批次，但不超过总页数
-                'max_concurrent_batches': 3,
-                'estimated_time_per_page': 2.5
-            })
+            strategy.update(
+                {
+                    "type": PageStrategy.FIXED,
+                    "batch_size": min(8, total_pages),  # 大批次，但不超过总页数
+                    "max_concurrent_batches": 3,
+                    "estimated_time_per_page": 2.5,
+                }
+            )
             logger.info(f"任务 {task_id} 使用小文件策略: 批次大小={strategy['batch_size']}")
 
         else:  # 中等文件
-            strategy.update({
-                'type': PageStrategy.AUTO,
-                'batch_size': self.default_batch_size,
-                'max_concurrent_batches': 2,
-                'estimated_time_per_page': 3.0
-            })
+            strategy.update(
+                {
+                    "type": PageStrategy.AUTO,
+                    "batch_size": self.default_batch_size,
+                    "max_concurrent_batches": 2,
+                    "estimated_time_per_page": 3.0,
+                }
+            )
             logger.info(f"任务 {task_id} 使用标准策略: 批次大小={strategy['batch_size']}")
 
         # 根据总页数调整
         if total_pages > 100:  # 大量页面
-            strategy['batch_size'] = min(strategy['batch_size'], 3)
-            strategy['max_concurrent_batches'] = 1
-            strategy['estimated_time_per_page'] = 3.5
+            strategy["batch_size"] = min(strategy["batch_size"], 3)
+            strategy["max_concurrent_batches"] = 1
+            strategy["estimated_time_per_page"] = 3.5
             logger.info(f"任务 {task_id} 调整为大页数策略")
 
         elif total_pages <= 5:  # 少量页面
-            strategy['batch_size'] = total_pages
-            strategy['max_concurrent_batches'] = 1
-            strategy['estimated_time_per_page'] = 2.0
+            strategy["batch_size"] = total_pages
+            strategy["max_concurrent_batches"] = 1
+            strategy["estimated_time_per_page"] = 2.0
             logger.info(f"任务 {task_id} 调整为小页数策略")
 
         # 计算预估总时间
-        strategy['estimated_total_time'] = int(total_pages * strategy['estimated_time_per_page'])
+        strategy["estimated_total_time"] = int(total_pages * strategy["estimated_time_per_page"])
 
         return strategy
 
@@ -193,7 +202,7 @@ class PageProcessor:
         :param strategy: 分页策略
         :return: 批次ID列表
         """
-        batch_size = strategy['batch_size']
+        batch_size = strategy["batch_size"]
         batch_ids = []
         batch_number = 1
 
@@ -211,7 +220,7 @@ class PageProcessor:
                     batch_number=batch_number,
                     page_start=page_start,
                     page_end=page_end,
-                    pages_count=pages_count
+                    pages_count=pages_count,
                 )
 
                 if success:
@@ -228,12 +237,9 @@ class PageProcessor:
             logger.error(f"创建页面批次失败 {task_id}: {e}")
             return []
 
-    async def process_pdf_from_file(self,
-                                    task_id: str,
-                                    file_path: str,
-                                    total_pages: int,
-                                    websocket_manager=None,
-                                    file_name: str | None = None) -> dict[str, Any]:
+    async def process_pdf_from_file(
+        self, task_id: str, file_path: str, total_pages: int, websocket_manager=None, file_name: str | None = None
+    ) -> dict[str, Any]:
         """
         从临时文件分页处理PDF文档 - 节省内存
         :param task_id: 任务ID
@@ -244,6 +250,7 @@ class PageProcessor:
         :return: 处理结果摘要
         """
         import os
+
         start_time = time.time()
         log_prefix = f"[{file_name}] " if file_name else ""
 
@@ -274,7 +281,7 @@ class PageProcessor:
                 logger.info(f"从临时文件打开PDF: {file_path}")
 
                 # 使用信号量控制并发批次
-                batch_semaphore = asyncio.Semaphore(strategy['max_concurrent_batches'])
+                batch_semaphore = asyncio.Semaphore(strategy["max_concurrent_batches"])
                 page_semaphore = asyncio.Semaphore(self.max_concurrent_pages)
 
                 # 顺序处理批次
@@ -282,9 +289,13 @@ class PageProcessor:
                 for batch_id in batch_ids:
                     try:
                         result = await self._process_batch(
-                            batch_id, task_id, pdf_document,
-                            batch_semaphore, page_semaphore,
-                            strategy, websocket_manager
+                            batch_id,
+                            task_id,
+                            pdf_document,
+                            batch_semaphore,
+                            page_semaphore,
+                            strategy,
+                            websocket_manager,
                         )
                         batch_results.append(result)
                     except Exception as e:
@@ -298,10 +309,10 @@ class PageProcessor:
                         logger.error(f"批次处理异常 {batch_id}: {result}")
                         batch_info = await page_batch_model.get_batch(batch_id)
                         if batch_info:
-                            failed_pages += batch_info['pages_count']
+                            failed_pages += batch_info["pages_count"]
                     else:
-                        successful_pages += result.get('successful_pages', 0)
-                        failed_pages += result.get('failed_pages', 0)
+                        successful_pages += result.get("successful_pages", 0)
+                        failed_pages += result.get("failed_pages", 0)
 
             finally:
                 if pdf_document:
@@ -313,12 +324,12 @@ class PageProcessor:
 
             file_size_mb = round(file_size / (1024 * 1024), 2)
             result_summary = {
-                'total_pages': total_pages,
-                'successful_pages': successful_pages,
-                'failed_pages': failed_pages,
-                'success_rate': f'{success_rate:.1f}%',
-                'processing_time': total_time,
-                'file_size_mb': file_size_mb
+                "total_pages": total_pages,
+                "successful_pages": successful_pages,
+                "failed_pages": failed_pages,
+                "success_rate": f"{success_rate:.1f}%",
+                "processing_time": total_time,
+                "file_size_mb": file_size_mb,
             }
 
             logger.info(f"{log_prefix}分页处理完成(临时文件模式) {task_id}: {result_summary}")
@@ -328,12 +339,9 @@ class PageProcessor:
             logger.error(f"{log_prefix}分页处理失败(临时文件模式) {task_id}: {e}")
             raise
 
-    async def process_pdf_with_pagination(self,
-                                        task_id: str,
-                                        file_data: bytes,
-                                        total_pages: int,
-                                        websocket_manager=None,
-                                        file_name: str | None = None) -> dict[str, Any]:
+    async def process_pdf_with_pagination(
+        self, task_id: str, file_data: bytes, total_pages: int, websocket_manager=None, file_name: str | None = None
+    ) -> dict[str, Any]:
         """
         分页处理PDF文档(内存模式-兼容旧代码)
         :param task_id: 任务ID
@@ -368,7 +376,7 @@ class PageProcessor:
                 pdf_document = await self._open_pdf_document_from_bytes(file_data)
 
                 # 使用信号量控制并发批次
-                batch_semaphore = asyncio.Semaphore(strategy['max_concurrent_batches'])
+                batch_semaphore = asyncio.Semaphore(strategy["max_concurrent_batches"])
                 page_semaphore = asyncio.Semaphore(self.max_concurrent_pages)
 
                 # 顺序处理批次（改为一个接一个处理，不并发）
@@ -376,9 +384,13 @@ class PageProcessor:
                 for batch_id in batch_ids:
                     try:
                         result = await self._process_batch(
-                            batch_id, task_id, pdf_document,
-                            batch_semaphore, page_semaphore,
-                            strategy, websocket_manager
+                            batch_id,
+                            task_id,
+                            pdf_document,
+                            batch_semaphore,
+                            page_semaphore,
+                            strategy,
+                            websocket_manager,
                         )
                         batch_results.append(result)
                     except Exception as e:
@@ -393,10 +405,10 @@ class PageProcessor:
                         # 获取批次页面数并计入失败
                         batch_info = await page_batch_model.get_batch(batch_id)
                         if batch_info:
-                            failed_pages += batch_info['pages_count']
+                            failed_pages += batch_info["pages_count"]
                     else:
-                        successful_pages += result.get('successful_pages', 0)
-                        failed_pages += result.get('failed_pages', 0)
+                        successful_pages += result.get("successful_pages", 0)
+                        failed_pages += result.get("failed_pages", 0)
 
             finally:
                 if pdf_document:
@@ -408,12 +420,12 @@ class PageProcessor:
 
             file_size_mb = round(len(file_data) / (1024 * 1024), 2)
             result_summary = {
-                'total_pages': total_pages,
-                'successful_pages': successful_pages,
-                'failed_pages': failed_pages,
-                'success_rate': f'{success_rate:.1f}%',
-                'processing_time': total_time,
-                'file_size_mb': file_size_mb
+                "total_pages": total_pages,
+                "successful_pages": successful_pages,
+                "failed_pages": failed_pages,
+                "success_rate": f"{success_rate:.1f}%",
+                "processing_time": total_time,
+                "file_size_mb": file_size_mb,
             }
 
             logger.info(f"{log_prefix}分页处理完成 {task_id}: {result_summary}")
@@ -432,14 +444,16 @@ class PageProcessor:
             logger.error(f"初始化页面结果记录失败 {task_id}: {e}")
             raise
 
-    async def _process_batch(self,
-                            batch_id: str,
-                            task_id: str,
-                            pdf_document,
-                            batch_semaphore: asyncio.Semaphore,
-                            page_semaphore: asyncio.Semaphore,
-                            strategy: dict[str, Any],
-                            websocket_manager=None) -> dict[str, Any]:
+    async def _process_batch(
+        self,
+        batch_id: str,
+        task_id: str,
+        pdf_document,
+        batch_semaphore: asyncio.Semaphore,
+        page_semaphore: asyncio.Semaphore,
+        strategy: dict[str, Any],
+        websocket_manager=None,
+    ) -> dict[str, Any]:
         """
         处理单个批次
         :param batch_id: 批次ID
@@ -460,8 +474,8 @@ class PageProcessor:
                 if not batch_info:
                     raise Exception(f"批次信息不存在: {batch_id}")
 
-                page_start = batch_info['page_start']
-                page_end = batch_info['page_end']
+                page_start = batch_info["page_start"]
+                page_end = batch_info["page_end"]
 
                 logger.info(f"开始处理批次 {batch_id}: 页面 {page_start}-{page_end}")
 
@@ -472,9 +486,7 @@ class PageProcessor:
                 page_tasks = []
                 for page_number in range(page_start, page_end + 1):
                     task = self._process_single_page(
-                        task_id, page_number, pdf_document,
-                        page_semaphore, batch_id, strategy,
-                        websocket_manager
+                        task_id, page_number, pdf_document, page_semaphore, batch_id, strategy, websocket_manager
                     )
                     page_tasks.append(task)
 
@@ -491,11 +503,9 @@ class PageProcessor:
                         logger.error(f"页面处理异常 {task_id}-{page_number}: {result}")
                         failed_pages += 1
                         await page_result_model.update_page_result(
-                            task_id, page_number, "failed",
-                            error_message=str(result),
-                            batch_id=batch_id
+                            task_id, page_number, "failed", error_message=str(result), batch_id=batch_id
                         )
-                    elif result.get('success', False):
+                    elif result.get("success", False):
                         successful_pages += 1
                     else:
                         failed_pages += 1
@@ -506,14 +516,15 @@ class PageProcessor:
                 # 更新批次状态
                 batch_status = "completed" if failed_pages == 0 else "partial"
                 await page_batch_model.update_batch_status(
-                    batch_id, batch_status,
+                    batch_id,
+                    batch_status,
                     processed_pages=successful_pages + failed_pages,
                     failed_pages=failed_pages,
-                    processing_time=batch_time
+                    processing_time=batch_time,
                 )
 
                 # 从batch_id中提取task_id获取文件名
-                task_id_from_batch = batch_id.rsplit('_batch_', 1)[0] if '_batch_' in batch_id else task_id
+                task_id_from_batch = batch_id.rsplit("_batch_", 1)[0] if "_batch_" in batch_id else task_id
                 batch_log_prefix = await self._get_log_prefix_for_task(task_id_from_batch)
                 logger.info(
                     f"{batch_log_prefix}批次处理完成 {batch_id}: 成功 {successful_pages}, "
@@ -521,10 +532,10 @@ class PageProcessor:
                 )
 
                 return {
-                    'batch_id': batch_id,
-                    'successful_pages': successful_pages,
-                    'failed_pages': failed_pages,
-                    'processing_time': batch_time
+                    "batch_id": batch_id,
+                    "successful_pages": successful_pages,
+                    "failed_pages": failed_pages,
+                    "processing_time": batch_time,
                 }
 
             except Exception as e:
@@ -533,14 +544,16 @@ class PageProcessor:
                 logger.error(f"批次处理失败 {batch_id}: {e}")
                 raise
 
-    async def _process_single_page(self,
-                                  task_id: str,
-                                  page_number: int,
-                                  pdf_document,
-                                  semaphore: asyncio.Semaphore,
-                                  batch_id: str,
-                                  strategy: dict[str, Any],
-                                  websocket_manager=None) -> dict[str, Any]:
+    async def _process_single_page(
+        self,
+        task_id: str,
+        page_number: int,
+        pdf_document,
+        semaphore: asyncio.Semaphore,
+        batch_id: str,
+        strategy: dict[str, Any],
+        websocket_manager=None,
+    ) -> dict[str, Any]:
         """
         处理单个页面
         :param task_id: 任务ID
@@ -556,19 +569,18 @@ class PageProcessor:
 
         try:
             # 更新页面状态为处理中
-            await page_result_model.update_page_result(
-                task_id, page_number, "processing",
-                batch_id=batch_id
-            )
+            await page_result_model.update_page_result(task_id, page_number, "processing", batch_id=batch_id)
 
             image_data = await self._render_page_to_png(pdf_document, page_number, strategy)
 
             # 压缩图片（如果配置了压缩比例）
             # 只压缩大于1MB的图片，避免对小图片的无谓开销
             MIN_COMPRESS_SIZE = 1 * 1024 * 1024  # 1MB
-            if (self._runtime_config and
-                hasattr(self._runtime_config, 'image_compression_ratio') and
-                len(image_data) > MIN_COMPRESS_SIZE):
+            if (
+                self._runtime_config
+                and hasattr(self._runtime_config, "image_compression_ratio")
+                and len(image_data) > MIN_COMPRESS_SIZE
+            ):
                 compression_ratio = self._runtime_config.image_compression_ratio
                 if compression_ratio < 1.0:
                     image_data = await self._compress_image_async(image_data, compression_ratio)
@@ -579,20 +591,17 @@ class PageProcessor:
 
             # 更新页面结果
             await page_result_model.update_page_result(
-                task_id, page_number, "completed",
-                content=content,
-                processing_time=processing_time,
-                batch_id=batch_id
+                task_id, page_number, "completed", content=content, processing_time=processing_time, batch_id=batch_id
             )
 
             # 清理图片数据
             image_data = None
 
             return {
-                'success': True,
-                'page_number': page_number,
-                'content_length': len(content) if content else 0,
-                'processing_time': processing_time
+                "success": True,
+                "page_number": page_number,
+                "content_length": len(content) if content else 0,
+                "processing_time": processing_time,
             }
 
         except Exception as e:
@@ -601,18 +610,10 @@ class PageProcessor:
 
             # 更新页面结果为失败
             await page_result_model.update_page_result(
-                task_id, page_number, "failed",
-                error_message=str(e),
-                processing_time=processing_time,
-                batch_id=batch_id
+                task_id, page_number, "failed", error_message=str(e), processing_time=processing_time, batch_id=batch_id
             )
 
-            return {
-                'success': False,
-                'page_number': page_number,
-                'error': str(e),
-                'processing_time': processing_time
-            }
+            return {"success": False, "page_number": page_number, "error": str(e), "processing_time": processing_time}
 
     def _calculate_optimal_dpi(self, width: float, height: float, strategy: dict[str, Any]) -> int:
         """根据页面尺寸和策略计算最优 DPI。"""
@@ -622,7 +623,7 @@ class PageProcessor:
         base_dpi = self.pdf_dpi
 
         # 根据内存优化策略调整
-        if strategy.get('memory_optimization', False):
+        if strategy.get("memory_optimization", False):
             base_dpi = min(base_dpi, 150)  # 降低DPI以节省内存
 
         # 根据页面大小调整DPI
@@ -691,6 +692,7 @@ class PageProcessor:
     async def _compress_image_async(self, image_data: bytes, compression_ratio: float) -> bytes:
         """在线程池中执行图片压缩，避免阻塞事件循环"""
         return await asyncio.to_thread(self._compress_image, image_data, compression_ratio)
+
     async def _call_ocr_api_with_retry(
         self,
         image_data: bytes,
@@ -788,7 +790,7 @@ class PageProcessor:
         # 的 URL 已由 build_ocr_request_config 校验过，这里再校验一次做纵深防御，
         # 防止将来有人直接调用本方法而绕过 OCR 请求入口。非法目标 fail-closed。
         try:
-            api_base_url = validate_api_base_url(str(api_base_url or '').strip())
+            api_base_url = validate_api_base_url(str(api_base_url or "").strip())
         except UnsafeAPIBaseURLError as exc:
             logger.error("S2-05 拒绝出网：API 预检查目标未通过安全校验: %s", exc)
             self._last_health_check_ok = False
@@ -809,12 +811,13 @@ class PageProcessor:
             async with session.get(test_url, headers=headers, timeout=timeout) as response:
                 self._last_health_check_ok = response.status == 200
                 if not self._last_health_check_ok:
-                    logger.warning(f'API预检查失败: 状态码={response.status}')
+                    logger.warning(f"API预检查失败: 状态码={response.status}")
                 return self._last_health_check_ok
         except Exception as exc:
             self._last_health_check_ok = False
-            logger.debug('API预检查异常: %s', exc)
+            logger.debug("API预检查异常: %s", exc)
             return False
+
 
 def create_page_processor(runtime_config, api_config: dict[str, Any]) -> PageProcessor:
     """
@@ -824,9 +827,11 @@ def create_page_processor(runtime_config, api_config: dict[str, Any]) -> PagePro
     """
     return PageProcessor(runtime_config, api_config)
 
+
 # 全局页面处理器实例（需要在应用启动时初始化）
 page_processor: PageProcessor | None = None
 _page_processor_initialized = False  # 添加初始化状态标志
+
 
 # 添加模块级别的初始化保护
 def _ensure_safe_import():
@@ -842,8 +847,10 @@ def _ensure_safe_import():
         logger.warning("检测到页面处理器状态不一致，重置为未初始化状态")
         _page_processor_initialized = False
 
+
 # 模块导入时执行安全检查
 _ensure_safe_import()
+
 
 async def init_page_processor(runtime_config, api_config: dict[str, Any]):
     """
@@ -855,8 +862,7 @@ async def init_page_processor(runtime_config, api_config: dict[str, Any]):
 
     logger.info("=== 开始初始化全局页面处理器 ===")
     logger.warning(
-        f"初始化前状态: page_processor={page_processor}, "
-        f"_page_processor_initialized={_page_processor_initialized}"
+        f"初始化前状态: page_processor={page_processor}, _page_processor_initialized={_page_processor_initialized}"
     )
 
     try:
@@ -865,15 +871,17 @@ async def init_page_processor(runtime_config, api_config: dict[str, Any]):
         if not api_config:
             raise ValueError("API配置不能为空")
 
-        api_key = api_config.get('api_key')
+        api_key = api_config.get("api_key")
         if not api_key:
             logger.warning("API密钥未配置，将影响OCR功能")
         else:
             logger.info("API配置验证通过")
 
         # 2. 检查当前状态
-        logger.info(f"当前页面处理器状态: page_processor={'已存在' if page_processor is not None else '不存在'}, "
-                   f"_page_processor_initialized={_page_processor_initialized}")
+        logger.info(
+            f"当前页面处理器状态: page_processor={'已存在' if page_processor is not None else '不存在'}, "
+            f"_page_processor_initialized={_page_processor_initialized}"
+        )
 
         # 如果已经初始化，进行更严格的验证
         if _page_processor_initialized and page_processor is not None:
@@ -895,8 +903,7 @@ async def init_page_processor(runtime_config, api_config: dict[str, Any]):
         logger.info("创建新的页面处理器实例...")
         page_processor = create_page_processor(runtime_config, api_config)
         logger.warning(
-            f"创建后状态: page_processor={page_processor}, "
-            f"类型={type(page_processor) if page_processor else 'None'}"
+            f"创建后状态: page_processor={page_processor}, 类型={type(page_processor) if page_processor else 'None'}"
         )
 
         # 4. 验证初始化是否成功
@@ -906,7 +913,7 @@ async def init_page_processor(runtime_config, api_config: dict[str, Any]):
             raise Exception("页面处理器创建失败")
 
         # 验证必要的方法是否存在
-        required_methods = ['process_pdf_with_pagination', 'calculate_page_strategy', 'create_page_batches']
+        required_methods = ["process_pdf_with_pagination", "calculate_page_strategy", "create_page_batches"]
         missing_methods = []
         for method in required_methods:
             if not hasattr(page_processor, method):
@@ -936,6 +943,7 @@ async def init_page_processor(runtime_config, api_config: dict[str, Any]):
         logger.error(f"全局页面处理器初始化失败: {e}")
         raise
 
+
 async def _validate_page_processor() -> bool:
     """验证页面处理器是否可用"""
     if page_processor is None:
@@ -944,15 +952,15 @@ async def _validate_page_processor() -> bool:
 
     try:
         # 检查基本属性
-        if not hasattr(page_processor, 'api_config'):
+        if not hasattr(page_processor, "api_config"):
             logger.warning("页面处理器缺少api_config属性")
             return False
 
-        if not hasattr(page_processor, 'max_concurrent_pages'):
+        if not hasattr(page_processor, "max_concurrent_pages"):
             logger.warning("页面处理器缺少max_concurrent_pages属性")
             return False
 
-        if not hasattr(page_processor, 'default_batch_size'):
+        if not hasattr(page_processor, "default_batch_size"):
             logger.warning("页面处理器缺少default_batch_size属性")
             return False
 
@@ -976,21 +984,20 @@ async def _validate_page_processor() -> bool:
         logger.error(f"页面处理器验证失败: {e}")
         return False
 
+
 async def _test_api_connection(api_config: dict[str, Any]) -> bool:
     """测试API连接"""
     try:
         import aiohttp
 
-        api_key = api_config.get('api_key')
+        api_key = api_config.get("api_key")
         if not api_key:
             logger.warning("API密钥未配置，跳过连接测试")
             return True
 
         # S2-05：这条路径直接吃 api_config 字典（启动自检 / 连接测试），
         # 与 build_ocr_request_config 用同一套白名单校验，避免绕过 OCR 请求入口。
-        api_base_url = validate_api_base_url(
-            str(api_config.get('api_base_url') or 'https://api.openai.com')
-        )
+        api_base_url = validate_api_base_url(str(api_config.get("api_base_url") or "https://api.openai.com"))
         logger.info(f"测试API连接: {api_base_url}")
 
         # 创建简单的测试请求
@@ -1012,6 +1019,7 @@ async def _test_api_connection(api_config: dict[str, Any]) -> bool:
         logger.error(f"API连接测试异常: {e}")
         return False
 
+
 async def shutdown_page_processor():
     """关闭全局页面处理器并清理资源"""
     global page_processor, _page_processor_initialized
@@ -1019,10 +1027,10 @@ async def shutdown_page_processor():
         try:
             await page_processor.close()
         except Exception as exc:
-            logger.warning(f'关闭页面处理器会话失败: {exc}')
+            logger.warning(f"关闭页面处理器会话失败: {exc}")
         page_processor = None
         _page_processor_initialized = False
-        logger.info('全局页面处理器已关闭')
+        logger.info("全局页面处理器已关闭")
 
 
 def is_page_processor_ready() -> bool:
@@ -1037,7 +1045,7 @@ def is_page_processor_ready() -> bool:
         return False
 
     # 检查关键属性
-    required_attrs = ['api_config', 'max_concurrent_pages', 'default_batch_size', 'max_retries', 'retry_delay']
+    required_attrs = ["api_config", "max_concurrent_pages", "default_batch_size", "max_retries", "retry_delay"]
     missing_attrs = []
     for attr in required_attrs:
         if not hasattr(page_processor, attr):
@@ -1048,7 +1056,7 @@ def is_page_processor_ready() -> bool:
         return False
 
     # 检查关键方法
-    required_methods = ['process_pdf_with_pagination', 'calculate_page_strategy', 'create_page_batches']
+    required_methods = ["process_pdf_with_pagination", "calculate_page_strategy", "create_page_batches"]
     missing_methods = []
     for method in required_methods:
         if not hasattr(page_processor, method):
@@ -1064,6 +1072,7 @@ def is_page_processor_ready() -> bool:
         return False
 
     return True
+
 
 async def ensure_page_processor_ready(runtime_config, api_config: dict[str, Any]) -> bool:
     """

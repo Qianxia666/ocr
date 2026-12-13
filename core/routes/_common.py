@@ -16,6 +16,7 @@
 观察「未认证请求不落盘」，``from tempfile import NamedTemporaryFile`` 会在导入时
 把引用绑死，使该补丁失效。
 """
+
 from __future__ import annotations
 
 import logging
@@ -53,9 +54,7 @@ def cleanup_temp_file(
         os.unlink(path)
     except OSError as exc:
         if log is not None:
-            log.warning(
-                "temp_file_cleanup_failed path=%s context=%s error=%s", path, context, exc
-            )
+            log.warning("temp_file_cleanup_failed path=%s context=%s error=%s", path, context, exc)
 
 
 def raise_internal_error(

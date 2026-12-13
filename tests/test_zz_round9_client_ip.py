@@ -5,8 +5,9 @@
 登录限速与 IP 滥用检测形同虚设。这里直接断言 ``get_client_ip`` 只采信最右一跳。
 """
 
-import main as main_module
 from starlette.requests import Request
+
+import main as main_module
 
 
 def _request(forwarded=None, real_ip=None):

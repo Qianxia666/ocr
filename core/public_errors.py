@@ -114,14 +114,11 @@ def sanitize_task_info(
         return task_info
 
     task_id = task_id or task_info.get("task_id") or task_info.get("id")
-    sanitized = _sanitize_record(
-        task_info, logger, route=route, task_id=task_id, user_id=user_id
-    )
+    sanitized = _sanitize_record(task_info, logger, route=route, task_id=task_id, user_id=user_id)
     page_results = sanitized.get("page_results")
     if isinstance(page_results, list):
         sanitized["page_results"] = [
-            _sanitize_record(page, logger, route=route, task_id=task_id, user_id=user_id)
-            for page in page_results
+            _sanitize_record(page, logger, route=route, task_id=task_id, user_id=user_id) for page in page_results
         ]
     return sanitized
 
@@ -134,6 +131,4 @@ def sanitize_task_list(
     user_id: str | None = None,
 ) -> list[Any]:
     """批量净化任务列表。"""
-    return [
-        sanitize_task_info(task, logger, route=route, user_id=user_id) for task in tasks
-    ]
+    return [sanitize_task_info(task, logger, route=route, user_id=user_id) for task in tasks]

@@ -8,6 +8,7 @@
 
 每条用例「失败即说明对应缺陷回归」。
 """
+
 import asyncio
 import threading
 from datetime import UTC, datetime
@@ -35,13 +36,16 @@ class _RecordingErrorHandler:
     def __init__(self):
         self.calls = []
 
-    async def handle_error(self, exception, task_id=None, page_number=None,
-                           operation=None, custom_config=None, metadata=None):
-        self.calls.append({
-            "task_id": task_id,
-            "operation": operation,
-            "metadata": metadata,
-        })
+    async def handle_error(
+        self, exception, task_id=None, page_number=None, operation=None, custom_config=None, metadata=None
+    ):
+        self.calls.append(
+            {
+                "task_id": task_id,
+                "operation": operation,
+                "metadata": metadata,
+            }
+        )
 
 
 # ------------------------------------------------- R1：dict 当 task_id 传入
@@ -169,6 +173,7 @@ async def test_s2_shutdown_cancels_tasks_and_stops_components(tmp_path, monkeypa
     def _make_stop(name):
         async def _stop(*args, **kwargs):
             stopped.append(name)
+
         return _stop
 
     for name in ("timeout_manager", "system_monitor", "recovery_manager"):

@@ -65,9 +65,7 @@ class _BrokenIntegration:
 
 def _new_manager(monkeypatch, task_model, websocket_manager=None):
     monkeypatch.setattr(tm, "task_model", task_model)
-    return tm.TaskManager(
-        None, None, _FakeWorkerPool(), _FakeWorkerPool(), None, {}, websocket_manager
-    )
+    return tm.TaskManager(None, None, _FakeWorkerPool(), _FakeWorkerPool(), None, {}, websocket_manager)
 
 
 def _pdf_task(total_pages=3):

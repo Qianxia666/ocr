@@ -28,7 +28,7 @@ def _write_json_file(path: Path, payload: dict[str, Any]) -> None:
     在事件循环线程里直接 open/json.dump 会阻塞整个循环（检查点含大量
     状态数据时尤其明显），因此这里必须是模块级的同步小函数。
     """
-    with open(path, 'w', encoding='utf-8') as f:
+    with open(path, "w", encoding="utf-8") as f:
         json.dump(payload, f, indent=2, ensure_ascii=False)
 
 
@@ -56,12 +56,11 @@ def _coerce_task_id(task_id: Any, where: str) -> str:
     而不是先写出一个脏目录/脏记录再炸。
     """
     raw = task_id
-    task_id = (raw.get('task_id') or raw.get('id')) if isinstance(raw, dict) else raw
+    task_id = (raw.get("task_id") or raw.get("id")) if isinstance(raw, dict) else raw
 
     if not isinstance(task_id, str) or not task_id.strip():
         raise TypeError(
-            f"{where}: task_id 必须是非空字符串（或含 'task_id'/'id' 的 dict），"
-            f"实际为 {type(raw).__name__}"
+            f"{where}: task_id 必须是非空字符串（或含 'task_id'/'id' 的 dict），实际为 {type(raw).__name__}"
         )
     return task_id.strip()
 
@@ -97,6 +96,7 @@ def _safe_task_dir(base_dir: Path, task_id: Any, where: str) -> Path:
 
 class RecoveryState(Enum):
     """恢复状态"""
+
     NONE = "none"
     PENDING = "pending"
     IN_PROGRESS = "in_progress"
@@ -104,8 +104,10 @@ class RecoveryState(Enum):
     FAILED = "failed"
     CANCELLED = "cancelled"
 
+
 class CheckpointType(Enum):
     """检查点类型"""
+
     TASK_START = "task_start"
     PROGRESS_UPDATE = "progress_update"
     PARTIAL_RESULT = "partial_result"
@@ -113,9 +115,11 @@ class CheckpointType(Enum):
     TASK_COMPLETE = "task_complete"
     SYSTEM_SHUTDOWN = "system_shutdown"
 
+
 @dataclass
 class TaskCheckpoint:
     """任务检查点"""
+
     task_id: str
     checkpoint_id: str
     checkpoint_type: CheckpointType
@@ -129,35 +133,37 @@ class TaskCheckpoint:
     def to_dict(self) -> dict[str, Any]:
         """转换为字典"""
         return {
-            'task_id': self.task_id,
-            'checkpoint_id': self.checkpoint_id,
-            'checkpoint_type': self.checkpoint_type.value,
-            'timestamp': self.timestamp.isoformat(),
-            'progress': self.progress,
-            'state_data': self.state_data,
-            'metadata': self.metadata,
-            'file_paths': self.file_paths,
-            'hash_value': self.hash_value
+            "task_id": self.task_id,
+            "checkpoint_id": self.checkpoint_id,
+            "checkpoint_type": self.checkpoint_type.value,
+            "timestamp": self.timestamp.isoformat(),
+            "progress": self.progress,
+            "state_data": self.state_data,
+            "metadata": self.metadata,
+            "file_paths": self.file_paths,
+            "hash_value": self.hash_value,
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> 'TaskCheckpoint':
+    def from_dict(cls, data: dict[str, Any]) -> "TaskCheckpoint":
         """从字典创建"""
         return cls(
-            task_id=data['task_id'],
-            checkpoint_id=data['checkpoint_id'],
-            checkpoint_type=CheckpointType(data['checkpoint_type']),
-            timestamp=datetime.fromisoformat(data['timestamp']),
-            progress=data['progress'],
-            state_data=data['state_data'],
-            metadata=data['metadata'],
-            file_paths=data['file_paths'],
-            hash_value=data['hash_value']
+            task_id=data["task_id"],
+            checkpoint_id=data["checkpoint_id"],
+            checkpoint_type=CheckpointType(data["checkpoint_type"]),
+            timestamp=datetime.fromisoformat(data["timestamp"]),
+            progress=data["progress"],
+            state_data=data["state_data"],
+            metadata=data["metadata"],
+            file_paths=data["file_paths"],
+            hash_value=data["hash_value"],
         )
+
 
 @dataclass
 class RecoveryJob:
     """恢复任务"""
+
     task_id: str
     recovery_state: RecoveryState
     last_checkpoint: TaskCheckpoint | None
@@ -171,26 +177,30 @@ class RecoveryJob:
     def to_dict(self) -> dict[str, Any]:
         """转换为字典"""
         return {
-            'task_id': self.task_id,
-            'recovery_state': self.recovery_state.value,
-            'last_checkpoint': self.last_checkpoint.to_dict() if self.last_checkpoint else None,
-            'recovery_attempts': self.recovery_attempts,
-            'max_recovery_attempts': self.max_recovery_attempts,
-            'recovery_strategy': self.recovery_strategy,
-            'created_at': self.created_at.isoformat(),
-            'updated_at': self.updated_at.isoformat(),
-            'error_messages': self.error_messages
+            "task_id": self.task_id,
+            "recovery_state": self.recovery_state.value,
+            "last_checkpoint": self.last_checkpoint.to_dict() if self.last_checkpoint else None,
+            "recovery_attempts": self.recovery_attempts,
+            "max_recovery_attempts": self.max_recovery_attempts,
+            "recovery_strategy": self.recovery_strategy,
+            "created_at": self.created_at.isoformat(),
+            "updated_at": self.updated_at.isoformat(),
+            "error_messages": self.error_messages,
         }
+
 
 class RecoveryManager:
     """恢复管理器"""
 
-    def __init__(self,
-                 checkpoint_dir: str | None = None,
-                 recovery_db_path: str | None = None,
-                 websocket_manager=None,
-                 error_handler=None):
+    def __init__(
+        self,
+        checkpoint_dir: str | None = None,
+        recovery_db_path: str | None = None,
+        websocket_manager=None,
+        error_handler=None,
+    ):
         import os
+
         # 优先使用环境变量配置路径
         if checkpoint_dir is None:
             checkpoint_dir = os.getenv("CHECKPOINT_DIR", "data/checkpoints")
@@ -223,14 +233,14 @@ class RecoveryManager:
 
         # 统计信息
         self._stats = {
-            'checkpoints_created': 0,
-            'checkpoints_restored': 0,
-            'recovery_jobs_created': 0,
-            'recovery_jobs_completed': 0,
-            'recovery_jobs_failed': 0,
-            'files_recovered': 0,
-            'data_integrity_checks': 0,
-            'cleanup_operations': 0
+            "checkpoints_created": 0,
+            "checkpoints_restored": 0,
+            "recovery_jobs_created": 0,
+            "recovery_jobs_completed": 0,
+            "recovery_jobs_failed": 0,
+            "files_recovered": 0,
+            "data_integrity_checks": 0,
+            "cleanup_operations": 0,
         }
 
         # 内部状态
@@ -266,7 +276,7 @@ class RecoveryManager:
                 cursor = conn.cursor()
 
                 # 创建检查点表
-                cursor.execute('''
+                cursor.execute("""
                     CREATE TABLE IF NOT EXISTS checkpoints (
                         task_id TEXT,
                         checkpoint_id TEXT PRIMARY KEY,
@@ -279,10 +289,10 @@ class RecoveryManager:
                         hash_value TEXT,
                         created_at TEXT DEFAULT CURRENT_TIMESTAMP
                     )
-                ''')
+                """)
 
                 # 创建恢复任务表
-                cursor.execute('''
+                cursor.execute("""
                     CREATE TABLE IF NOT EXISTS recovery_jobs (
                         task_id TEXT PRIMARY KEY,
                         recovery_state TEXT,
@@ -294,12 +304,12 @@ class RecoveryManager:
                         updated_at TEXT,
                         error_messages TEXT
                     )
-                ''')
+                """)
 
                 # 创建索引
-                cursor.execute('CREATE INDEX IF NOT EXISTS idx_checkpoints_task_id ON checkpoints(task_id)')
-                cursor.execute('CREATE INDEX IF NOT EXISTS idx_checkpoints_timestamp ON checkpoints(timestamp)')
-                cursor.execute('CREATE INDEX IF NOT EXISTS idx_recovery_jobs_state ON recovery_jobs(recovery_state)')
+                cursor.execute("CREATE INDEX IF NOT EXISTS idx_checkpoints_task_id ON checkpoints(task_id)")
+                cursor.execute("CREATE INDEX IF NOT EXISTS idx_checkpoints_timestamp ON checkpoints(timestamp)")
+                cursor.execute("CREATE INDEX IF NOT EXISTS idx_recovery_jobs_state ON recovery_jobs(recovery_state)")
 
                 conn.commit()
 
@@ -353,13 +363,15 @@ class RecoveryManager:
         except Exception as e:
             logger.error(f"停止恢复管理器失败: {e}")
 
-    async def create_checkpoint(self,
-                              task_id: str,
-                              checkpoint_type: CheckpointType,
-                              progress: float,
-                              state_data: dict[str, Any],
-                              metadata: dict[str, Any] | None = None,
-                              file_paths: list[str] | None = None) -> str:
+    async def create_checkpoint(
+        self,
+        task_id: str,
+        checkpoint_type: CheckpointType,
+        progress: float,
+        state_data: dict[str, Any],
+        metadata: dict[str, Any] | None = None,
+        file_paths: list[str] | None = None,
+    ) -> str:
         """创建任务检查点"""
         task_id = _coerce_task_id(task_id, "create_checkpoint")
         try:
@@ -386,7 +398,7 @@ class RecoveryManager:
                 state_data=state_data,
                 metadata=metadata,
                 file_paths=file_paths,
-                hash_value=hash_value
+                hash_value=hash_value,
             )
 
             # 保存检查点到文件
@@ -402,7 +414,7 @@ class RecoveryManager:
             await self._cleanup_old_checkpoints(task_id)
 
             # 更新统计
-            self._stats['checkpoints_created'] += 1
+            self._stats["checkpoints_created"] += 1
 
             # 发送通知
             await self._send_checkpoint_notification(checkpoint)
@@ -416,14 +428,12 @@ class RecoveryManager:
                 await self.error_handler.handle_error(
                     e,
                     task_id=task_id,
-                    operation='create_checkpoint',
-                    metadata={'checkpoint_type': checkpoint_type.value},
+                    operation="create_checkpoint",
+                    metadata={"checkpoint_type": checkpoint_type.value},
                 )
             raise
 
-    async def restore_from_checkpoint(self,
-                                    task_id: str,
-                                    checkpoint_id: str | None = None) -> TaskCheckpoint | None:
+    async def restore_from_checkpoint(self, task_id: str, checkpoint_id: str | None = None) -> TaskCheckpoint | None:
         """从检查点恢复任务"""
         task_id = _coerce_task_id(task_id, "restore_from_checkpoint")
         try:
@@ -446,7 +456,7 @@ class RecoveryManager:
             await self._restore_checkpoint_files(checkpoint)
 
             # 更新统计
-            self._stats['checkpoints_restored'] += 1
+            self._stats["checkpoints_restored"] += 1
 
             # 发送恢复通知
             await self._send_recovery_notification(checkpoint)
@@ -460,15 +470,12 @@ class RecoveryManager:
                 await self.error_handler.handle_error(
                     e,
                     task_id=task_id,
-                    operation='restore_from_checkpoint',
-                    metadata={'checkpoint_id': checkpoint_id},
+                    operation="restore_from_checkpoint",
+                    metadata={"checkpoint_id": checkpoint_id},
                 )
             return None
 
-    async def create_recovery_job(self,
-                                task_id: str,
-                                recovery_strategy: str = "auto",
-                                max_attempts: int = 3) -> bool:
+    async def create_recovery_job(self, task_id: str, recovery_strategy: str = "auto", max_attempts: int = 3) -> bool:
         """创建恢复任务"""
         try:
             # 查找最新检查点
@@ -484,7 +491,7 @@ class RecoveryManager:
                 recovery_strategy=recovery_strategy,
                 created_at=datetime.now(UTC),
                 updated_at=datetime.now(UTC),
-                error_messages=[]
+                error_messages=[],
             )
 
             # 保存恢复任务
@@ -492,7 +499,7 @@ class RecoveryManager:
             await self._save_recovery_job_to_db(recovery_job)
 
             # 更新统计
-            self._stats['recovery_jobs_created'] += 1
+            self._stats["recovery_jobs_created"] += 1
 
             # 发送恢复任务通知
             await self._send_recovery_job_notification(recovery_job)
@@ -530,12 +537,12 @@ class RecoveryManager:
 
             if success:
                 recovery_job.recovery_state = RecoveryState.COMPLETED
-                self._stats['recovery_jobs_completed'] += 1
+                self._stats["recovery_jobs_completed"] += 1
                 logger.info(f"任务恢复成功: {task_id}")
             else:
                 recovery_job.recovery_state = RecoveryState.FAILED
                 recovery_job.error_messages.append("恢复策略执行失败")
-                self._stats['recovery_jobs_failed'] += 1
+                self._stats["recovery_jobs_failed"] += 1
                 logger.error(f"任务恢复失败: {task_id}")
 
             recovery_job.updated_at = datetime.now(UTC)
@@ -571,10 +578,7 @@ class RecoveryManager:
         """自动恢复策略"""
         try:
             # 优先尝试从检查点恢复
-            if (
-                recovery_job.last_checkpoint
-                and await self._checkpoint_restore_strategy(recovery_job)
-            ):
+            if recovery_job.last_checkpoint and await self._checkpoint_restore_strategy(recovery_job):
                 return True
 
             # 如果检查点恢复失败，尝试部分恢复
@@ -596,8 +600,7 @@ class RecoveryManager:
 
             # 从检查点恢复
             checkpoint = await self.restore_from_checkpoint(
-                recovery_job.task_id,
-                recovery_job.last_checkpoint.checkpoint_id
+                recovery_job.task_id, recovery_job.last_checkpoint.checkpoint_id
             )
 
             if checkpoint:
@@ -626,8 +629,7 @@ class RecoveryManager:
             for checkpoint in reversed(checkpoints):
                 if await self._verify_checkpoint_integrity(checkpoint):
                     restored_checkpoint = await self.restore_from_checkpoint(
-                        recovery_job.task_id,
-                        checkpoint.checkpoint_id
+                        recovery_job.task_id, checkpoint.checkpoint_id
                     )
 
                     if restored_checkpoint:
@@ -682,10 +684,7 @@ class RecoveryManager:
                 # 关联文件复制同样是阻塞 IO，一并扔进线程池
                 await asyncio.to_thread(
                     _copy_checkpoint_files,
-                    [
-                        (file_path, files_dir / os.path.basename(file_path))
-                        for file_path in checkpoint.file_paths
-                    ],
+                    [(file_path, files_dir / os.path.basename(file_path)) for file_path in checkpoint.file_paths],
                 )
 
         except Exception as e:
@@ -697,22 +696,25 @@ class RecoveryManager:
         try:
             with self._get_db_connection() as conn:
                 cursor = conn.cursor()
-                cursor.execute('''
+                cursor.execute(
+                    """
                     INSERT OR REPLACE INTO checkpoints
                     (task_id, checkpoint_id, checkpoint_type, timestamp, progress,
                      state_data, metadata, file_paths, hash_value)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ''', (
-                    checkpoint.task_id,
-                    checkpoint.checkpoint_id,
-                    checkpoint.checkpoint_type.value,
-                    checkpoint.timestamp.isoformat(),
-                    checkpoint.progress,
-                    json.dumps(checkpoint.state_data),
-                    json.dumps(checkpoint.metadata),
-                    json.dumps(checkpoint.file_paths),
-                    checkpoint.hash_value
-                ))
+                """,
+                    (
+                        checkpoint.task_id,
+                        checkpoint.checkpoint_id,
+                        checkpoint.checkpoint_type.value,
+                        checkpoint.timestamp.isoformat(),
+                        checkpoint.progress,
+                        json.dumps(checkpoint.state_data),
+                        json.dumps(checkpoint.metadata),
+                        json.dumps(checkpoint.file_paths),
+                        checkpoint.hash_value,
+                    ),
+                )
                 conn.commit()
 
         except Exception as e:
@@ -729,22 +731,25 @@ class RecoveryManager:
             # 从数据库查找
             with self._get_db_connection() as conn:
                 cursor = conn.cursor()
-                cursor.execute('''
+                cursor.execute(
+                    """
                     SELECT * FROM checkpoints WHERE checkpoint_id = ?
-                ''', (checkpoint_id,))
+                """,
+                    (checkpoint_id,),
+                )
 
                 row = cursor.fetchone()
                 if row:
                     checkpoint_data = {
-                        'task_id': row[0],
-                        'checkpoint_id': row[1],
-                        'checkpoint_type': row[2],
-                        'timestamp': row[3],
-                        'progress': row[4],
-                        'state_data': json.loads(row[5]),
-                        'metadata': json.loads(row[6]),
-                        'file_paths': json.loads(row[7]),
-                        'hash_value': row[8]
+                        "task_id": row[0],
+                        "checkpoint_id": row[1],
+                        "checkpoint_type": row[2],
+                        "timestamp": row[3],
+                        "progress": row[4],
+                        "state_data": json.loads(row[5]),
+                        "metadata": json.loads(row[6]),
+                        "file_paths": json.loads(row[7]),
+                        "hash_value": row[8],
                     }
 
                     checkpoint = TaskCheckpoint.from_dict(checkpoint_data)
@@ -762,25 +767,28 @@ class RecoveryManager:
         try:
             with self._get_db_connection() as conn:
                 cursor = conn.cursor()
-                cursor.execute('''
+                cursor.execute(
+                    """
                     SELECT * FROM checkpoints
                     WHERE task_id = ?
                     ORDER BY timestamp DESC
                     LIMIT 1
-                ''', (task_id,))
+                """,
+                    (task_id,),
+                )
 
                 row = cursor.fetchone()
                 if row:
                     checkpoint_data = {
-                        'task_id': row[0],
-                        'checkpoint_id': row[1],
-                        'checkpoint_type': row[2],
-                        'timestamp': row[3],
-                        'progress': row[4],
-                        'state_data': json.loads(row[5]),
-                        'metadata': json.loads(row[6]),
-                        'file_paths': json.loads(row[7]),
-                        'hash_value': row[8]
+                        "task_id": row[0],
+                        "checkpoint_id": row[1],
+                        "checkpoint_type": row[2],
+                        "timestamp": row[3],
+                        "progress": row[4],
+                        "state_data": json.loads(row[5]),
+                        "metadata": json.loads(row[6]),
+                        "file_paths": json.loads(row[7]),
+                        "hash_value": row[8],
                     }
 
                     return TaskCheckpoint.from_dict(checkpoint_data)
@@ -798,23 +806,26 @@ class RecoveryManager:
 
             with self._get_db_connection() as conn:
                 cursor = conn.cursor()
-                cursor.execute('''
+                cursor.execute(
+                    """
                     SELECT * FROM checkpoints
                     WHERE task_id = ?
                     ORDER BY timestamp ASC
-                ''', (task_id,))
+                """,
+                    (task_id,),
+                )
 
                 for row in cursor.fetchall():
                     checkpoint_data = {
-                        'task_id': row[0],
-                        'checkpoint_id': row[1],
-                        'checkpoint_type': row[2],
-                        'timestamp': row[3],
-                        'progress': row[4],
-                        'state_data': json.loads(row[5]),
-                        'metadata': json.loads(row[6]),
-                        'file_paths': json.loads(row[7]),
-                        'hash_value': row[8]
+                        "task_id": row[0],
+                        "checkpoint_id": row[1],
+                        "checkpoint_type": row[2],
+                        "timestamp": row[3],
+                        "progress": row[4],
+                        "state_data": json.loads(row[5]),
+                        "metadata": json.loads(row[6]),
+                        "file_paths": json.loads(row[7]),
+                        "hash_value": row[8],
                     }
 
                     checkpoints.append(TaskCheckpoint.from_dict(checkpoint_data))
@@ -853,7 +864,7 @@ class RecoveryManager:
                         logger.error(f"检查点 {checkpoint.checkpoint_id} 关联文件 {file_name} 不存在")
                         return False
 
-            self._stats['data_integrity_checks'] += 1
+            self._stats["data_integrity_checks"] += 1
             return True
 
         except Exception as e:
@@ -884,7 +895,7 @@ class RecoveryManager:
 
                     # 恢复文件
                     shutil.copy2(backup_file, file_path)
-                    self._stats['files_recovered'] += 1
+                    self._stats["files_recovered"] += 1
                     logger.info(f"恢复文件: {file_path}")
                 else:
                     logger.warning(f"备份文件不存在: {backup_file}")
@@ -931,15 +942,12 @@ class RecoveryManager:
             task_id: str | None = None
             with self._get_db_connection() as conn:
                 cursor = conn.cursor()
-                cursor.execute(
-                    'SELECT task_id FROM checkpoints WHERE checkpoint_id = ?',
-                    (checkpoint_id,)
-                )
+                cursor.execute("SELECT task_id FROM checkpoints WHERE checkpoint_id = ?", (checkpoint_id,))
                 row = cursor.fetchone()
                 if row:
                     task_id = row[0]
 
-                cursor.execute('DELETE FROM checkpoints WHERE checkpoint_id = ?', (checkpoint_id,))
+                cursor.execute("DELETE FROM checkpoints WHERE checkpoint_id = ?", (checkpoint_id,))
                 conn.commit()
 
             # 内存缓存同步移除，取到的缓存对象作为 task_id 的兜底来源
@@ -988,7 +996,7 @@ class RecoveryManager:
 
             with self._get_db_connection() as conn:
                 cursor = conn.cursor()
-                cursor.execute('DELETE FROM recovery_jobs WHERE task_id = ?', (task_id,))
+                cursor.execute("DELETE FROM recovery_jobs WHERE task_id = ?", (task_id,))
                 conn.commit()
 
             logger.info(f"清理任务数据: {task_id}")
@@ -1001,22 +1009,25 @@ class RecoveryManager:
         try:
             with self._get_db_connection() as conn:
                 cursor = conn.cursor()
-                cursor.execute('''
+                cursor.execute(
+                    """
                     INSERT OR REPLACE INTO recovery_jobs
                     (task_id, recovery_state, last_checkpoint_id, recovery_attempts,
                      max_recovery_attempts, recovery_strategy, created_at, updated_at, error_messages)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ''', (
-                    recovery_job.task_id,
-                    recovery_job.recovery_state.value,
-                    recovery_job.last_checkpoint.checkpoint_id if recovery_job.last_checkpoint else None,
-                    recovery_job.recovery_attempts,
-                    recovery_job.max_recovery_attempts,
-                    recovery_job.recovery_strategy,
-                    recovery_job.created_at.isoformat(),
-                    recovery_job.updated_at.isoformat(),
-                    json.dumps(recovery_job.error_messages)
-                ))
+                """,
+                    (
+                        recovery_job.task_id,
+                        recovery_job.recovery_state.value,
+                        recovery_job.last_checkpoint.checkpoint_id if recovery_job.last_checkpoint else None,
+                        recovery_job.recovery_attempts,
+                        recovery_job.max_recovery_attempts,
+                        recovery_job.recovery_strategy,
+                        recovery_job.created_at.isoformat(),
+                        recovery_job.updated_at.isoformat(),
+                        json.dumps(recovery_job.error_messages),
+                    ),
+                )
                 conn.commit()
 
         except Exception as e:
@@ -1034,7 +1045,7 @@ class RecoveryManager:
         try:
             with self._get_db_connection() as conn:
                 cursor = conn.cursor()
-                cursor.execute('SELECT * FROM recovery_jobs')
+                cursor.execute("SELECT * FROM recovery_jobs")
 
                 for row in cursor.fetchall():
                     task_id = row[0]
@@ -1053,7 +1064,7 @@ class RecoveryManager:
                         recovery_strategy=row[5],
                         created_at=datetime.fromisoformat(row[6]),
                         updated_at=datetime.fromisoformat(row[7]),
-                        error_messages=json.loads(row[8]) if row[8] else []
+                        error_messages=json.loads(row[8]) if row[8] else [],
                     )
 
                     self._recovery_jobs[task_id] = recovery_job
@@ -1081,8 +1092,8 @@ class RecoveryManager:
                     task_id=task_id,
                     checkpoint_type=CheckpointType.SYSTEM_SHUTDOWN,
                     progress=0.0,
-                    state_data={'shutdown_time': datetime.now(UTC).isoformat()},
-                    metadata={'reason': 'system_shutdown'}
+                    state_data={"shutdown_time": datetime.now(UTC).isoformat()},
+                    metadata={"reason": "system_shutdown"},
                 )
 
         except Exception as e:
@@ -1113,10 +1124,13 @@ class RecoveryManager:
 
             with self._get_db_connection() as conn:
                 cursor = conn.cursor()
-                cursor.execute('''
+                cursor.execute(
+                    """
                     SELECT checkpoint_id FROM checkpoints
                     WHERE timestamp < ?
-                ''', (cutoff_time.isoformat(),))
+                """,
+                    (cutoff_time.isoformat(),),
+                )
 
                 expired_checkpoints = cursor.fetchall()
 
@@ -1125,7 +1139,8 @@ class RecoveryManager:
 
             # 清理完成的恢复任务
             completed_jobs = [
-                job for job in self._recovery_jobs.values()
+                job
+                for job in self._recovery_jobs.values()
                 if job.recovery_state in [RecoveryState.COMPLETED, RecoveryState.FAILED]
                 and job.updated_at < cutoff_time
             ]
@@ -1135,13 +1150,12 @@ class RecoveryManager:
 
                 with self._get_db_connection() as conn:
                     cursor = conn.cursor()
-                    cursor.execute('DELETE FROM recovery_jobs WHERE task_id = ?', (job.task_id,))
+                    cursor.execute("DELETE FROM recovery_jobs WHERE task_id = ?", (job.task_id,))
                     conn.commit()
 
-            self._stats['cleanup_operations'] += 1
+            self._stats["cleanup_operations"] += 1
             logger.info(
-                f"清理操作完成，删除了 {len(expired_checkpoints)} 个过期检查点和 "
-                f"{len(completed_jobs)} 个完成的恢复任务"
+                f"清理操作完成，删除了 {len(expired_checkpoints)} 个过期检查点和 {len(completed_jobs)} 个完成的恢复任务"
             )
 
         except Exception as e:
@@ -1154,9 +1168,9 @@ class RecoveryManager:
                 return
 
             message = {
-                'type': 'checkpoint_created',
-                'checkpoint': checkpoint.to_dict(),
-                'timestamp': datetime.now(UTC).isoformat()
+                "type": "checkpoint_created",
+                "checkpoint": checkpoint.to_dict(),
+                "timestamp": datetime.now(UTC).isoformat(),
             }
 
             await self.websocket_manager.broadcast(message, require_admin=True)
@@ -1171,9 +1185,9 @@ class RecoveryManager:
                 return
 
             message = {
-                'type': 'task_recovered',
-                'checkpoint': checkpoint.to_dict(),
-                'timestamp': datetime.now(UTC).isoformat()
+                "type": "task_recovered",
+                "checkpoint": checkpoint.to_dict(),
+                "timestamp": datetime.now(UTC).isoformat(),
             }
 
             await self.websocket_manager.broadcast(message, require_admin=True)
@@ -1188,9 +1202,9 @@ class RecoveryManager:
                 return
 
             message = {
-                'type': 'recovery_job_update',
-                'recovery_job': recovery_job.to_dict(),
-                'timestamp': datetime.now(UTC).isoformat()
+                "type": "recovery_job_update",
+                "recovery_job": recovery_job.to_dict(),
+                "timestamp": datetime.now(UTC).isoformat(),
             }
 
             await self.websocket_manager.broadcast(message, require_admin=True)
@@ -1216,20 +1230,20 @@ class RecoveryManager:
 
             with self._get_db_connection() as conn:
                 cursor = conn.cursor()
-                cursor.execute('''
+                cursor.execute(
+                    """
                     SELECT checkpoint_id, checkpoint_type, timestamp, progress
                     FROM checkpoints
                     WHERE task_id = ?
                     ORDER BY timestamp DESC
-                ''', (task_id,))
+                """,
+                    (task_id,),
+                )
 
                 for row in cursor.fetchall():
-                    checkpoints.append({
-                        'checkpoint_id': row[0],
-                        'checkpoint_type': row[1],
-                        'timestamp': row[2],
-                        'progress': row[3]
-                    })
+                    checkpoints.append(
+                        {"checkpoint_id": row[0], "checkpoint_type": row[1], "timestamp": row[2], "progress": row[3]}
+                    )
 
             return checkpoints
 
@@ -1247,17 +1261,17 @@ class RecoveryManager:
     def get_statistics(self) -> dict[str, Any]:
         """获取统计信息"""
         return {
-            'checkpoints': dict(self._stats),
-            'active_checkpoints': len(self._active_checkpoints),
-            'recovery_jobs': len(self._recovery_jobs),
-            'checkpoint_dir_size': self._get_directory_size(self.checkpoint_dir)
+            "checkpoints": dict(self._stats),
+            "active_checkpoints": len(self._active_checkpoints),
+            "recovery_jobs": len(self._recovery_jobs),
+            "checkpoint_dir_size": self._get_directory_size(self.checkpoint_dir),
         }
 
     def _get_directory_size(self, path: Path) -> int:
         """获取目录大小"""
         try:
             total_size = 0
-            for file_path in path.rglob('*'):
+            for file_path in path.rglob("*"):
                 if file_path.is_file():
                     total_size += file_path.stat().st_size
             return total_size
@@ -1271,33 +1285,36 @@ class RecoveryManager:
             with self._get_db_connection() as conn:
                 cursor = conn.cursor()
                 # 获取检查点信息
-                cursor.execute('SELECT * FROM checkpoints WHERE checkpoint_id = ?', (checkpoint_id,))
+                cursor.execute("SELECT * FROM checkpoints WHERE checkpoint_id = ?", (checkpoint_id,))
                 row = cursor.fetchone()
 
                 if row:
                     # 更新检查点状态
                     checkpoint_data = {
-                        'task_id': row[0],
-                        'checkpoint_id': row[1],
-                        'checkpoint_type': row[2],
-                        'timestamp': row[3],
-                        'progress': row[4],
-                        'state_data': json.loads(row[5]),
-                        'metadata': json.loads(row[6]),
-                        'file_paths': json.loads(row[7]),
-                        'hash_value': row[8]
+                        "task_id": row[0],
+                        "checkpoint_id": row[1],
+                        "checkpoint_type": row[2],
+                        "timestamp": row[3],
+                        "progress": row[4],
+                        "state_data": json.loads(row[5]),
+                        "metadata": json.loads(row[6]),
+                        "file_paths": json.loads(row[7]),
+                        "hash_value": row[8],
                     }
 
                     # 添加错误信息到元数据
-                    checkpoint_data['metadata']['error'] = error_message
-                    checkpoint_data['metadata']['failed_at'] = datetime.now(UTC).isoformat()
+                    checkpoint_data["metadata"]["error"] = error_message
+                    checkpoint_data["metadata"]["failed_at"] = datetime.now(UTC).isoformat()
 
                     # 更新数据库
-                    cursor.execute('''
+                    cursor.execute(
+                        """
                         UPDATE checkpoints
                         SET metadata = ?
                         WHERE checkpoint_id = ?
-                    ''', (json.dumps(checkpoint_data['metadata']), checkpoint_id))
+                    """,
+                        (json.dumps(checkpoint_data["metadata"]), checkpoint_id),
+                    )
                     conn.commit()
 
                     logger.info(f"标记检查点为失败: {checkpoint_id} - {error_message}")
@@ -1316,19 +1333,19 @@ class RecoveryManager:
         except Exception as e:
             logger.error(f"清理检查点失败: {e}")
 
+
 # 全局恢复管理器实例
 recovery_manager: RecoveryManager | None = None
+
 
 async def init_recovery_manager(websocket_manager=None, error_handler=None):
     """初始化全局恢复管理器"""
     global recovery_manager
     if recovery_manager is None:
-        recovery_manager = RecoveryManager(
-            websocket_manager=websocket_manager,
-            error_handler=error_handler
-        )
+        recovery_manager = RecoveryManager(websocket_manager=websocket_manager, error_handler=error_handler)
         await recovery_manager.start()
         logger.info("全局恢复管理器初始化完成")
+
 
 async def shutdown_recovery_manager():
     """关闭全局恢复管理器"""

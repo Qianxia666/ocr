@@ -8,6 +8,7 @@
   2. core/task_manager.py      pool min/max 区间、shutdown 单 try 吞异常、worker_timeout 魔法字面量
   3. core/task_queue.py        worker 超时保护（inf/None 直通、非法值 normalize）、并发区间构造归一化
 """
+
 import asyncio
 import logging
 import math
@@ -39,15 +40,16 @@ class _FakeTaskQueue:
         except TimeoutError:
             return None
 
-    async def task_done(self, task_id, success=True, error_message=None,
-                        result_summary=None, final_status=None):
-        self.done_calls.append({
-            'task_id': task_id,
-            'success': success,
-            'error_message': error_message,
-            'final_status': final_status,
-            'result_summary': result_summary,
-        })
+    async def task_done(self, task_id, success=True, error_message=None, result_summary=None, final_status=None):
+        self.done_calls.append(
+            {
+                "task_id": task_id,
+                "success": success,
+                "error_message": error_message,
+                "final_status": final_status,
+                "result_summary": result_summary,
+            }
+        )
         return True
 
     async def put(self, item):
@@ -78,12 +80,12 @@ class _FakeWorkerPool:
         return True
 
 
-def _make_item(task_id='t1'):
+def _make_item(task_id="t1"):
     return TaskItem(
         task_id=task_id,
         task_type=TaskType.IMAGE_OCR,
-        file_data=b'x',
-        file_name='a.png',
+        file_data=b"x",
+        file_name="a.png",
         file_size=1,
     )
 
@@ -98,12 +100,12 @@ def _run_pool_once(worker_timeout, work_seconds):
             min_workers=1,
             max_workers=2,
             worker_timeout=worker_timeout,
-            name='test',
+            name="test",
         )
 
         async def processor(item):
             await asyncio.sleep(work_seconds)
-            return {'ok': True}
+            return {"ok": True}
 
         pool.set_task_processor(processor)
         await pool.start()
@@ -156,7 +158,7 @@ def test_p1_apply_worker_pool_target_keeps_real_band():
     pool = _FakeWorkerPool(min_workers=1, max_workers=2, running=True)
     manager = TaskManager(None, None, _FakeWorkerPool(), _FakeWorkerPool(), None, {})
 
-    asyncio.run(manager._apply_worker_pool_target(pool, 6, 'image'))
+    asyncio.run(manager._apply_worker_pool_target(pool, 6, "image"))
 
     assert pool.max_workers == 6
     assert pool.min_workers < pool.max_workers, "min == max 会让缩容/扩容失去余地"
@@ -169,13 +171,13 @@ def test_p1_apply_worker_pool_target_clamps_out_of_range():
     manager = TaskManager(None, None, _FakeWorkerPool(), _FakeWorkerPool(), None, {})
 
     low = _FakeWorkerPool(min_workers=4, max_workers=4, running=True)
-    asyncio.run(manager._apply_worker_pool_target(low, -5, 'pdf'))
+    asyncio.run(manager._apply_worker_pool_target(low, -5, "pdf"))
     assert low.min_workers >= 1
     assert low.min_workers <= low.max_workers
     assert low.scale_calls == [1]
 
     bad = _FakeWorkerPool(min_workers=2, max_workers=2, running=True)
-    asyncio.run(manager._apply_worker_pool_target(bad, 'not-a-number', 'pdf'))
+    asyncio.run(manager._apply_worker_pool_target(bad, "not-a-number", "pdf"))
     assert bad.scale_calls == [], "非法并发不应触发缩放"
     assert bad.min_workers <= bad.max_workers
 
@@ -196,27 +198,26 @@ def test_p1_shutdown_continues_after_component_failure(monkeypatch, caplog):
     async def _noop_recorder(name):
         calls.append(name)
 
-    monkeypatch.setattr(task_manager_module, 'shutdown_page_processor',
-                        lambda: _noop_recorder('page_processor'))
-    monkeypatch.setattr(task_manager_module, 'shutdown_progress_tracker',
-                        lambda: _noop_recorder('progress_tracker'))
-    monkeypatch.setattr(task_manager_module, 'shutdown_system_integration',
-                        lambda: _noop_recorder('system_integration'))
-    monkeypatch.setattr(task_manager_module, 'cleanup_database',
-                        lambda: _noop_recorder('database'))
+    monkeypatch.setattr(task_manager_module, "shutdown_page_processor", lambda: _noop_recorder("page_processor"))
+    monkeypatch.setattr(task_manager_module, "shutdown_progress_tracker", lambda: _noop_recorder("progress_tracker"))
+    monkeypatch.setattr(
+        task_manager_module, "shutdown_system_integration", lambda: _noop_recorder("system_integration")
+    )
+    monkeypatch.setattr(task_manager_module, "cleanup_database", lambda: _noop_recorder("database"))
 
     manager = TaskManager(None, None, image_pool, pdf_pool, None, {})
     manager._initialized = True
 
-    with caplog.at_level(logging.ERROR, logger='core.task_manager'):
+    with caplog.at_level(logging.ERROR, logger="core.task_manager"):
         asyncio.run(manager.shutdown())
 
     assert pdf_pool.stop_calls == 1, "image 池失败导致 pdf 池没有被关闭"
-    assert calls == ['page_processor', 'progress_tracker', 'system_integration', 'database']
+    assert calls == ["page_processor", "progress_tracker", "system_integration", "database"]
     assert manager._initialized is False
 
-    failure_records = [r for r in caplog.records if r.levelno == logging.ERROR
-                       and 'image_worker_pool' in r.getMessage()]
+    failure_records = [
+        r for r in caplog.records if r.levelno == logging.ERROR and "image_worker_pool" in r.getMessage()
+    ]
     assert failure_records, "单步失败没有留下 error 日志"
     assert all(r.exc_info for r in failure_records), "关闭失败缺少 exc_info 堆栈"
 
@@ -224,12 +225,12 @@ def test_p1_shutdown_continues_after_component_failure(monkeypatch, caplog):
 # ------------------------------------------------------------ 3) task_queue
 def test_p1_worker_pool_infinite_timeout_never_times_out():
     """worker_timeout=inf 表示不超时：任务必须跑完并成功回收，不得超时。"""
-    normalized, done_calls = _run_pool_once(float('inf'), work_seconds=0.05)
+    normalized, done_calls = _run_pool_once(float("inf"), work_seconds=0.05)
 
     assert normalized is None, "inf 应被归一化为 None（不设超时）"
     assert len(done_calls) == 1
-    assert done_calls[0]['success'] is True, "inf 超时下任务被误判超时"
-    assert done_calls[0]['error_message'] is None
+    assert done_calls[0]["success"] is True, "inf 超时下任务被误判超时"
+    assert done_calls[0]["error_message"] is None
 
 
 def test_p1_worker_pool_tiny_timeout_triggers_timeout_path():
@@ -238,21 +239,21 @@ def test_p1_worker_pool_tiny_timeout_triggers_timeout_path():
 
     assert normalized == 0.01
     assert len(done_calls) == 1
-    assert done_calls[0]['success'] is False
-    assert 'timeout' in (done_calls[0]['error_message'] or '')
+    assert done_calls[0]["success"] is False
+    assert "timeout" in (done_calls[0]["error_message"] or "")
 
 
 def test_p1_normalize_worker_timeout_rejects_invalid_config():
     """非法/非正超时配置必须回退默认值，不能静默失去超时保护。"""
     assert normalize_worker_timeout(None) is None
-    assert normalize_worker_timeout(float('inf')) is None
+    assert normalize_worker_timeout(float("inf")) is None
     assert normalize_worker_timeout(NO_WORKER_TIMEOUT) is None
     assert normalize_worker_timeout(0) == DEFAULT_WORKER_TIMEOUT
     assert normalize_worker_timeout(-3.5) == DEFAULT_WORKER_TIMEOUT
-    assert normalize_worker_timeout(float('nan')) == DEFAULT_WORKER_TIMEOUT
-    assert normalize_worker_timeout(float('-inf')) == DEFAULT_WORKER_TIMEOUT
-    assert normalize_worker_timeout('abc') == DEFAULT_WORKER_TIMEOUT
-    assert normalize_worker_timeout('12.5') == 12.5
+    assert normalize_worker_timeout(float("nan")) == DEFAULT_WORKER_TIMEOUT
+    assert normalize_worker_timeout(float("-inf")) == DEFAULT_WORKER_TIMEOUT
+    assert normalize_worker_timeout("abc") == DEFAULT_WORKER_TIMEOUT
+    assert normalize_worker_timeout("12.5") == 12.5
     assert normalize_worker_timeout(30) == 30
     assert math.isfinite(normalize_worker_timeout(1e9))
 
@@ -263,7 +264,7 @@ def test_p1_worker_pool_constructor_keeps_min_le_max():
     改前：WorkerPool(None, min_workers=6, max_workers=2) 原样保存，
     scale_workers(1) 夹取结果是 max(6, min(1, 2)) = 6 > max，缩容永久失效。
     """
-    pool = WorkerPool(None, min_workers=6, max_workers=2, name='inverted')
+    pool = WorkerPool(None, min_workers=6, max_workers=2, name="inverted")
 
     assert pool.min_workers <= pool.max_workers, "构造后仍存在 min > max 的非法区间"
     assert (pool.min_workers, pool.max_workers) == (2, 6), "颠倒的 min/max 应按真实区间交换"
@@ -275,16 +276,16 @@ def test_p1_worker_pool_constructor_normalizes_invalid_worker_counts():
     cases = [
         (0, 0),
         (-3, 0),
-        ('abc', None),
+        ("abc", None),
         (True, None),
     ]
     for bad_min, bad_max in cases:
         assert normalize_pool_bounds(bad_min, bad_max) == (1, 5)
 
-    pool = WorkerPool(None, min_workers=0, max_workers='abc', name='invalid')
+    pool = WorkerPool(None, min_workers=0, max_workers="abc", name="invalid")
     assert (pool.min_workers, pool.max_workers) == (1, 5)
     assert pool.min_workers >= 1, "0 个 worker 的池会启动成功但永不消费任务"
 
     # 合法值必须原样保留，避免归一化把好配置改坏
     assert normalize_pool_bounds(2, 4) == (2, 4)
-    assert normalize_pool_bounds('3', 9) == (3, 9)
+    assert normalize_pool_bounds("3", 9) == (3, 9)

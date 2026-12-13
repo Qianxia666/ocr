@@ -9,6 +9,7 @@ from models.websocket_messages import MessageFactory
 
 logger = logging.getLogger(__name__)
 
+
 class ProgressTracker:
     """进度跟踪系统 - 实时计算和更新任务进度"""
 
@@ -33,12 +34,12 @@ class ProgressTracker:
         """
         try:
             self._tracking_tasks[task_id] = {
-                'total_pages': total_pages,
-                'estimated_time_per_page': estimated_time_per_page,
-                'start_time': time.time(),
-                'last_update_time': time.time(),
-                'last_processed_pages': 0,
-                'processing_rates': []  # 存储最近的处理速度
+                "total_pages": total_pages,
+                "estimated_time_per_page": estimated_time_per_page,
+                "start_time": time.time(),
+                "last_update_time": time.time(),
+                "last_processed_pages": 0,
+                "processing_rates": [],  # 存储最近的处理速度
             }
 
             if not self._tracker_running:
@@ -66,8 +67,9 @@ class ProgressTracker:
         except Exception as e:
             logger.error(f"停止跟踪任务进度失败 {task_id}: {e}")
 
-    async def update_page_progress(self, task_id: str, page_number: int, status: str,
-                                  processing_time: float | None = None):
+    async def update_page_progress(
+        self, task_id: str, page_number: int, status: str, processing_time: float | None = None
+    ):
         """
         更新页面进度
         :param task_id: 任务ID
@@ -83,18 +85,18 @@ class ProgressTracker:
             await self._calculate_and_update_progress(task_id)
 
             # 发送页面完成消息
-            if self.websocket_manager and status in ['completed', 'failed']:
+            if self.websocket_manager and status in ["completed", "failed"]:
                 page_result = await page_result_model.get_page_result(task_id, page_number)
                 if page_result:
                     page_message = MessageFactory.create_page_completed(
-                        task_id, page_number, status,
-                        content_length=page_result.get('content_length', 0) if status == 'completed' else None,
+                        task_id,
+                        page_number,
+                        status,
+                        content_length=page_result.get("content_length", 0) if status == "completed" else None,
                         processing_time=processing_time,
-                        error_message=page_result.get('error_message') if status == 'failed' else None
+                        error_message=page_result.get("error_message") if status == "failed" else None,
                     )
-                    await self.websocket_manager.send_to_task_subscribers(
-                        task_id, page_message.to_dict()
-                    )
+                    await self.websocket_manager.send_to_task_subscribers(task_id, page_message.to_dict())
 
         except Exception as e:
             logger.error(f"更新页面进度失败 {task_id}-{page_number}: {e}")
@@ -152,16 +154,16 @@ class ProgressTracker:
             # 获取页面结果统计
             page_results = await page_result_model.get_task_page_results(task_id)
 
-            completed_pages = sum(1 for p in page_results if p.get('status') == 'completed')
-            failed_pages = sum(1 for p in page_results if p.get('status') == 'failed')
+            completed_pages = sum(1 for p in page_results if p.get("status") == "completed")
+            failed_pages = sum(1 for p in page_results if p.get("status") == "failed")
             processed_pages = completed_pages + failed_pages
 
-            total_pages = tracking_info['total_pages']
+            total_pages = tracking_info["total_pages"]
             progress = (processed_pages / total_pages * 100) if total_pages > 0 else 0
 
             # 计算处理速度
             current_time = time.time()
-            time_elapsed = current_time - tracking_info['start_time']
+            time_elapsed = current_time - tracking_info["start_time"]
 
             processing_rate = 0
             estimated_time_remaining = 0
@@ -172,24 +174,24 @@ class ProgressTracker:
 
                 # 存储最近的处理速度（用于平滑计算）
                 if (
-                    current_time - tracking_info['last_update_time'] >= 5  # 每5秒更新一次速度
-                    and processed_pages > tracking_info['last_processed_pages']
+                    current_time - tracking_info["last_update_time"] >= 5  # 每5秒更新一次速度
+                    and processed_pages > tracking_info["last_processed_pages"]
                 ):
-                    recent_rate = (
-                        processed_pages - tracking_info['last_processed_pages']
-                    ) / (current_time - tracking_info['last_update_time'])
-                    tracking_info['processing_rates'].append(recent_rate)
+                    recent_rate = (processed_pages - tracking_info["last_processed_pages"]) / (
+                        current_time - tracking_info["last_update_time"]
+                    )
+                    tracking_info["processing_rates"].append(recent_rate)
 
                     # 只保留最近10个速度记录
-                    if len(tracking_info['processing_rates']) > 10:
-                        tracking_info['processing_rates'].pop(0)
+                    if len(tracking_info["processing_rates"]) > 10:
+                        tracking_info["processing_rates"].pop(0)
 
-                    tracking_info['last_update_time'] = current_time
-                    tracking_info['last_processed_pages'] = processed_pages
+                    tracking_info["last_update_time"] = current_time
+                    tracking_info["last_processed_pages"] = processed_pages
 
                 # 使用平均速度计算剩余时间
-                if tracking_info['processing_rates']:
-                    avg_rate = sum(tracking_info['processing_rates']) / len(tracking_info['processing_rates'])
+                if tracking_info["processing_rates"]:
+                    avg_rate = sum(tracking_info["processing_rates"]) / len(tracking_info["processing_rates"])
                     remaining_pages = total_pages - processed_pages
                     if avg_rate > 0:
                         estimated_time_remaining = int(remaining_pages / avg_rate)
@@ -205,7 +207,7 @@ class ProgressTracker:
                 processed_pages=processed_pages,
                 failed_pages=failed_pages,
                 processing_rate=processing_rate,
-                estimated_time_remaining=estimated_time_remaining
+                estimated_time_remaining=estimated_time_remaining,
             )
 
             # 记录进度历史
@@ -216,7 +218,7 @@ class ProgressTracker:
                 failed_pages=failed_pages,
                 processing_rate=processing_rate,
                 estimated_time_remaining=estimated_time_remaining,
-                message=f"Processing: {processed_pages}/{total_pages} pages"
+                message=f"Processing: {processed_pages}/{total_pages} pages",
             )
 
             # 发送WebSocket进度消息（静默更新，不触发前端跳转）
@@ -232,11 +234,9 @@ class ProgressTracker:
                     failed_pages=failed_pages,
                     estimated_time_remaining=estimated_time_remaining,
                     processing_rate=processing_rate,
-                    silent=True  # 轮询更新标记为静默，避免跳转
+                    silent=True,  # 轮询更新标记为静默，避免跳转
                 )
-                await self.websocket_manager.send_to_task_subscribers(
-                    task_id, progress_message.to_dict()
-                )
+                await self.websocket_manager.send_to_task_subscribers(task_id, progress_message.to_dict())
 
             logger.debug(f"任务进度更新 {task_id}: {progress:.1f}% ({processed_pages}/{total_pages})")
 
@@ -295,23 +295,23 @@ class ProgressTracker:
 
             # 计算统计信息
             stats = {
-                'progress_history': progress_history,
-                'page_count': len(page_results),
-                'completed_pages': sum(1 for p in page_results if p.get('status') == 'completed'),
-                'failed_pages': sum(1 for p in page_results if p.get('status') == 'failed'),
-                'processing_pages': sum(1 for p in page_results if p.get('status') == 'processing'),
-                'pending_pages': sum(1 for p in page_results if p.get('status') == 'pending'),
-                'average_processing_time': 0,
-                'total_content_length': 0
+                "progress_history": progress_history,
+                "page_count": len(page_results),
+                "completed_pages": sum(1 for p in page_results if p.get("status") == "completed"),
+                "failed_pages": sum(1 for p in page_results if p.get("status") == "failed"),
+                "processing_pages": sum(1 for p in page_results if p.get("status") == "processing"),
+                "pending_pages": sum(1 for p in page_results if p.get("status") == "pending"),
+                "average_processing_time": 0,
+                "total_content_length": 0,
             }
 
             # 计算平均处理时间和内容长度
-            processing_times = [p.get('processing_time', 0) for p in page_results if p.get('processing_time')]
+            processing_times = [p.get("processing_time", 0) for p in page_results if p.get("processing_time")]
             if processing_times:
-                stats['average_processing_time'] = sum(processing_times) / len(processing_times)
+                stats["average_processing_time"] = sum(processing_times) / len(processing_times)
 
-            stats['total_content_length'] = sum(
-                p.get('content_length', 0) for p in page_results if p.get('content_length')
+            stats["total_content_length"] = sum(
+                p.get("content_length", 0) for p in page_results if p.get("content_length")
             )
 
             return stats
@@ -329,13 +329,16 @@ class ProgressTracker:
         except Exception as e:
             logger.error(f"进度跟踪器清理失败: {e}")
 
+
 # 创建全局进度跟踪器实例
 def create_progress_tracker(websocket_manager=None) -> ProgressTracker:
     """创建进度跟踪器实例"""
     return ProgressTracker(websocket_manager)
 
+
 # 全局进度跟踪器实例（需要在应用启动时初始化）
 progress_tracker: ProgressTracker | None = None
+
 
 async def init_progress_tracker(websocket_manager=None):
     """初始化全局进度跟踪器"""
@@ -343,6 +346,7 @@ async def init_progress_tracker(websocket_manager=None):
     if progress_tracker is None:
         progress_tracker = create_progress_tracker(websocket_manager)
         logger.info("全局进度跟踪器初始化完成")
+
 
 async def shutdown_progress_tracker():
     """关闭全局进度跟踪器"""

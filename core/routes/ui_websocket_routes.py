@@ -104,9 +104,10 @@ def register_ui_websocket_routes(
 
             registration_enabled = True
             try:
-                async with db_manager.get_connection() as db, db.execute(
-                    "SELECT value FROM system_settings WHERE key = 'registration_enabled'"
-                ) as cursor:
+                async with (
+                    db_manager.get_connection() as db,
+                    db.execute("SELECT value FROM system_settings WHERE key = 'registration_enabled'") as cursor,
+                ):
                     row = await cursor.fetchone()
                     registration_enabled = row[0] == "true" if row else True
             except Exception as exc:

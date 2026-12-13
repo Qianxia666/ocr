@@ -200,9 +200,7 @@ def register_task_advanced_routes(
             _raise_internal_error(logger, "TASK_ADMIN_CANCEL_FAILED", exc, route="cancel_task_api", task_id=task_id)
 
     @router.get(
-        f"/{password}/api/admin/tasks/{{task_id}}/content"
-        if password
-        else "/api/admin/tasks/{task_id}/content"
+        f"/{password}/api/admin/tasks/{{task_id}}/content" if password else "/api/admin/tasks/{task_id}/content"
     )
     async def get_task_content_api(request: Request, task_id: str):
         auth_manager = _require_auth_manager()
@@ -568,9 +566,7 @@ def register_task_advanced_routes(
         if not task_id_list:
             raise HTTPException(status_code=400, detail="未提供任务ID")
         if len(task_id_list) > MAX_BATCH_STATUS_TASKS:
-            raise HTTPException(
-                status_code=400, detail=f"批量查询最多支持{MAX_BATCH_STATUS_TASKS}个任务"
-            )
+            raise HTTPException(status_code=400, detail=f"批量查询最多支持{MAX_BATCH_STATUS_TASKS}个任务")
         # task_id 会原样回显进响应，限制长度避免「请求体放大成响应体」；
         # 顺手去掉首尾空白，避免 " abc " 与 "abc" 命中两份缓存/两次查询。
         if any(len(task_id) > MAX_TASK_ID_LENGTH for task_id in task_id_list):
@@ -582,9 +578,7 @@ def register_task_advanced_routes(
             for task_id in task_id_list:
                 try:
                     task_info = await task_manager.get_task_info(task_id)
-                    if task_info and (
-                        user.get("is_admin") or task_info.get("user_id") == user.get("id")
-                    ):
+                    if task_info and (user.get("is_admin") or task_info.get("user_id") == user.get("id")):
                         tasks_status.append(
                             {
                                 "task_id": task_id,
@@ -647,10 +641,7 @@ def register_task_advanced_routes(
 
             # S-12：页面级内部异常文本只进日志
             safe_pages = [
-                sanitize_task_info(
-                    page, logger, route="get_task_pages_api", task_id=task_id
-                )
-                for page in pages
+                sanitize_task_info(page, logger, route="get_task_pages_api", task_id=task_id) for page in pages
             ]
             return JSONResponse(
                 {
@@ -669,9 +660,7 @@ def register_task_advanced_routes(
             _raise_internal_error(logger, "TASK_PAGES_FAILED", exc, route="get_task_pages_api", task_id=task_id)
 
     @router.get(
-        f"/{password}/api/tasks/{{task_id}}/pages/{{page_num}}"
-        if password
-        else "/api/tasks/{task_id}/pages/{page_num}"
+        f"/{password}/api/tasks/{{task_id}}/pages/{{page_num}}" if password else "/api/tasks/{task_id}/pages/{page_num}"
     )
     async def get_task_page_api(task_id: str, page_num: int, request: Request):
         task_manager = _require_task_manager()
@@ -687,9 +676,7 @@ def register_task_advanced_routes(
                 raise HTTPException(status_code=404, detail="页面结果不存在")
 
             # S-12：页面级内部异常文本只进日志
-            safe_page_result = sanitize_task_info(
-                page_result, logger, route="get_task_page_api", task_id=task_id
-            )
+            safe_page_result = sanitize_task_info(page_result, logger, route="get_task_page_api", task_id=task_id)
             return JSONResponse(
                 {
                     "status": "success",

@@ -86,8 +86,8 @@ class TaskManager:
     """Task manager coordinating queues and OCR workers."""
 
     def _get_task_log_prefix(self, task_item: TaskItem) -> str:
-        file_name = getattr(task_item, 'file_name', None)
-        return f"[{file_name}] " if file_name else ''
+        file_name = getattr(task_item, "file_name", None)
+        return f"[{file_name}] " if file_name else ""
 
     def _task_logger(self, task_item: TaskItem):
         prefix = self._get_task_log_prefix(task_item)
@@ -112,14 +112,16 @@ class TaskManager:
 
     """任务管理器 - 提供任务创建、查询、控制的高级接口"""
 
-    def __init__(self,
-                 image_task_queue: TaskQueue,
-                 pdf_task_queue: TaskQueue,
-                 image_worker_pool: WorkerPool,
-                 pdf_worker_pool: WorkerPool,
-                 runtime_config=None,
-                 api_config: dict[str, Any] | None = None,
-                 websocket_manager=None):
+    def __init__(
+        self,
+        image_task_queue: TaskQueue,
+        pdf_task_queue: TaskQueue,
+        image_worker_pool: WorkerPool,
+        pdf_worker_pool: WorkerPool,
+        runtime_config=None,
+        api_config: dict[str, Any] | None = None,
+        websocket_manager=None,
+    ):
         """
         初始化任务管理器
         :param image_task_queue: 图片任务队列
@@ -166,13 +168,13 @@ class TaskManager:
         return max(minimum, value)
 
     def _get_configured_concurrency(self) -> int:
-        return self._get_runtime_positive_int('concurrency', 'concurrency', 5)
+        return self._get_runtime_positive_int("concurrency", "concurrency", 5)
 
     def _get_configured_batch_size(self) -> int:
-        return self._get_runtime_positive_int('batch_size', 'batch_size', 4)
+        return self._get_runtime_positive_int("batch_size", "batch_size", 4)
 
     def _get_configured_pdf_dpi(self) -> int:
-        return self._get_runtime_positive_int('pdf_dpi', 'pdf_dpi', 200, minimum=72)
+        return self._get_runtime_positive_int("pdf_dpi", "pdf_dpi", 200, minimum=72)
 
     async def _apply_worker_pool_target(self, worker_pool, target_count: int, pool_name: str) -> None:
         """把运行时配置的目标并发应用到 worker 池。
@@ -190,21 +192,21 @@ class TaskManager:
         except (TypeError, ValueError):
             logger.error(
                 "worker 池目标并发非法，跳过本次调整: pool=%s value=%r",
-                pool_name, target_count, exc_info=True,
+                pool_name,
+                target_count,
+                exc_info=True,
             )
             return
 
         if target < POOL_MIN_WORKERS or target > POOL_MAX_WORKERS:
             clamped = max(POOL_MIN_WORKERS, min(target, POOL_MAX_WORKERS))
-            logger.warning(
-                "worker 池目标并发越界已夹取: pool=%s %s -> %s", pool_name, target, clamped
-            )
+            logger.warning("worker 池目标并发越界已夹取: pool=%s %s -> %s", pool_name, target, clamped)
             target = clamped
 
         # max 取高水位：配置回落后上限不收缩，避免反复抖动时区间被压平
-        worker_pool.max_workers = max(target, getattr(worker_pool, 'max_workers', target))
+        worker_pool.max_workers = max(target, getattr(worker_pool, "max_workers", target))
 
-        if getattr(worker_pool, '_running', False):
+        if getattr(worker_pool, "_running", False):
             # 已运行：min 回落到保底下限，真正让「缩容」有空间
             worker_pool.min_workers = POOL_MIN_WORKERS
         else:
@@ -215,11 +217,14 @@ class TaskManager:
         if worker_pool.min_workers > worker_pool.max_workers:
             logger.warning(
                 "worker 池并发区间非法已修正: pool=%s min=%s -> %s (max=%s)",
-                pool_name, worker_pool.min_workers, worker_pool.max_workers, worker_pool.max_workers,
+                pool_name,
+                worker_pool.min_workers,
+                worker_pool.max_workers,
+                worker_pool.max_workers,
             )
             worker_pool.min_workers = worker_pool.max_workers
 
-        if not getattr(worker_pool, '_running', False):
+        if not getattr(worker_pool, "_running", False):
             return
 
         scaled = await worker_pool.scale_workers(target)
@@ -230,29 +235,31 @@ class TaskManager:
         if not self.runtime_config:
             return
 
-        self.api_config.update({
-            'concurrency': self._get_configured_concurrency(),
-            'image_concurrency': self._get_runtime_positive_int('image_concurrency', 'image_concurrency', 2),
-            'pdf_concurrency': self._get_runtime_positive_int('pdf_concurrency', 'pdf_concurrency', 2),
-            'batch_size': self._get_configured_batch_size(),
-            'pdf_dpi': self._get_configured_pdf_dpi(),
-            'max_retries': self._get_configured_max_retries(),
-        })
+        self.api_config.update(
+            {
+                "concurrency": self._get_configured_concurrency(),
+                "image_concurrency": self._get_runtime_positive_int("image_concurrency", "image_concurrency", 2),
+                "pdf_concurrency": self._get_runtime_positive_int("pdf_concurrency", "pdf_concurrency", 2),
+                "batch_size": self._get_configured_batch_size(),
+                "pdf_dpi": self._get_configured_pdf_dpi(),
+                "max_retries": self._get_configured_max_retries(),
+            }
+        )
 
         await self._apply_worker_pool_target(
             self.image_worker_pool,
-            self.api_config['image_concurrency'],
-            'image',
+            self.api_config["image_concurrency"],
+            "image",
         )
         await self._apply_worker_pool_target(
             self.pdf_worker_pool,
-            self.api_config['pdf_concurrency'],
-            'pdf',
+            self.api_config["pdf_concurrency"],
+            "pdf",
         )
 
     def _get_configured_max_retries(self) -> int:
         """获取实际生效的最大重试次数配置"""
-        if self.runtime_config is not None and hasattr(self.runtime_config, 'max_retries'):
+        if self.runtime_config is not None and hasattr(self.runtime_config, "max_retries"):
             try:
                 value = int(self.runtime_config.max_retries)
             except (TypeError, ValueError):
@@ -296,6 +303,7 @@ class TaskManager:
                     # 安全地获取页面处理器实例
                     try:
                         from core.page_processor import page_processor
+
                         logger.warning(f"任务管理器中的页面处理器实例: {page_processor}")
                     except Exception as e:
                         logger.warning(f"获取页面处理器实例时出错: {e}")
@@ -304,6 +312,7 @@ class TaskManager:
                     # 安全地获取页面处理器实例
                     try:
                         from core.page_processor import page_processor
+
                         logger.warning(f"任务管理器中的页面处理器实例: {page_processor}")
                     except Exception as e:
                         logger.warning(f"获取页面处理器实例时出错: {e}")
@@ -321,12 +330,8 @@ class TaskManager:
 
             # 恢复未完成的任务
             try:
-                image_restored = await self.image_task_queue.restore_from_database(
-                    on_abandoned=self._refund_task_quota
-                )
-                pdf_restored = await self.pdf_task_queue.restore_from_database(
-                    on_abandoned=self._refund_task_quota
-                )
+                image_restored = await self.image_task_queue.restore_from_database(on_abandoned=self._refund_task_quota)
+                pdf_restored = await self.pdf_task_queue.restore_from_database(on_abandoned=self._refund_task_quota)
                 logger.info(
                     f"恢复了 {image_restored + pdf_restored} 个未完成的任务 "
                     f"(图片: {image_restored}, PDF: {pdf_restored})"
@@ -380,25 +385,23 @@ class TaskManager:
                 logger.error("关闭 %s 失败（继续关闭其余组件）", step_name, exc_info=True)
 
         # 停止工作者池（图片和PDF分别停止）
-        await _shutdown_step('image_worker_pool', getattr(self.image_worker_pool, 'stop', None))
-        await _shutdown_step('pdf_worker_pool', getattr(self.pdf_worker_pool, 'stop', None))
+        await _shutdown_step("image_worker_pool", getattr(self.image_worker_pool, "stop", None))
+        await _shutdown_step("pdf_worker_pool", getattr(self.pdf_worker_pool, "stop", None))
         # 关闭页面处理器
-        await _shutdown_step('page_processor', shutdown_page_processor)
+        await _shutdown_step("page_processor", shutdown_page_processor)
         # 关闭进度跟踪器
-        await _shutdown_step('progress_tracker', shutdown_progress_tracker)
+        await _shutdown_step("progress_tracker", shutdown_progress_tracker)
         # 关闭系统集成器
-        await _shutdown_step('system_integration', shutdown_system_integration)
+        await _shutdown_step("system_integration", shutdown_system_integration)
         # 清理数据库连接
-        await _shutdown_step('database', cleanup_database)
+        await _shutdown_step("database", cleanup_database)
 
         self._initialized = False
         logger.info("任务管理器关闭完成")
 
-    async def submit_image_task(self,
-                               file_data: bytes,
-                               file_name: str,
-                               priority: int = 0,
-                               metadata: dict[str, Any] | None = None) -> str:
+    async def submit_image_task(
+        self, file_data: bytes, file_name: str, priority: int = 0, metadata: dict[str, Any] | None = None
+    ) -> str:
         """
         提交图片OCR任务(从内存数据)
         :param file_data: 文件数据
@@ -417,7 +420,7 @@ class TaskManager:
             file_size=len(file_data),
             total_pages=1,
             priority=priority,
-            metadata=metadata or {}
+            metadata=metadata or {},
         )
 
         success = await self.image_task_queue.put(task_item)
@@ -432,11 +435,9 @@ class TaskManager:
         logger.error("任务提交失败")
         raise Exception("任务提交失败")
 
-    async def submit_image_task_from_file(self,
-                                         file_path: str,
-                                         file_name: str,
-                                         priority: int = 0,
-                                         metadata: dict[str, Any] | None = None) -> str:
+    async def submit_image_task_from_file(
+        self, file_path: str, file_name: str, priority: int = 0, metadata: dict[str, Any] | None = None
+    ) -> str:
         """
         提交图片OCR任务(从临时文件)- 节省内存
         :param file_path: 临时文件路径
@@ -467,8 +468,8 @@ class TaskManager:
             priority=priority,
             metadata={
                 **(metadata or {}),
-                'temp_file_path': file_path  # 传递临时文件路径
-            }
+                "temp_file_path": file_path,  # 传递临时文件路径
+            },
         )
 
         success = await self.image_task_queue.put(task_item)
@@ -500,7 +501,7 @@ class TaskManager:
     @staticmethod
     def _open_task_pdf_document_sync(task_item: TaskItem):
         metadata = task_item.metadata or {}
-        temp_file_path = metadata.get('temp_file_path')
+        temp_file_path = metadata.get("temp_file_path")
         if temp_file_path:
             return fitz.open(temp_file_path)
         if task_item.file_data:
@@ -517,11 +518,9 @@ class TaskManager:
         async with self._pdf_render_lock:
             await asyncio.to_thread(pdf_document.close)
 
-    async def submit_pdf_task(self,
-                             file_data: bytes,
-                             file_name: str,
-                             priority: int = 0,
-                             metadata: dict[str, Any] | None = None) -> str:
+    async def submit_pdf_task(
+        self, file_data: bytes, file_name: str, priority: int = 0, metadata: dict[str, Any] | None = None
+    ) -> str:
         """
         提交PDF OCR任务(从内存数据)
         :param file_data: 文件数据
@@ -547,7 +546,7 @@ class TaskManager:
             file_size=len(file_data),
             total_pages=total_pages,
             priority=priority,
-            metadata=metadata or {}
+            metadata=metadata or {},
         )
 
         success = await self.pdf_task_queue.put(task_item)
@@ -562,11 +561,9 @@ class TaskManager:
         logger.error("PDF任务提交失败")
         raise Exception("任务提交失败")
 
-    async def submit_pdf_task_from_file(self,
-                                       file_path: str,
-                                       file_name: str,
-                                       priority: int = 0,
-                                       metadata: dict[str, Any] | None = None) -> str:
+    async def submit_pdf_task_from_file(
+        self, file_path: str, file_name: str, priority: int = 0, metadata: dict[str, Any] | None = None
+    ) -> str:
         """
         提交PDF OCR任务(从临时文件)- 节省内存
         :param file_path: 临时文件路径
@@ -583,7 +580,7 @@ class TaskManager:
 
         # 从元数据获取页数和文件大小
         metadata = metadata or {}
-        total_pages = metadata.get('total_pages', 0)
+        total_pages = metadata.get("total_pages", 0)
         if not isinstance(total_pages, int) or total_pages < 1:
             raise ValueError("PDF metadata must include a positive total_pages value")
         file_size = await asyncio.to_thread(os.path.getsize, file_path)
@@ -601,8 +598,8 @@ class TaskManager:
             priority=priority,
             metadata={
                 **(metadata or {}),
-                'temp_file_path': file_path  # 传递临时文件路径
-            }
+                "temp_file_path": file_path,  # 传递临时文件路径
+            },
         )
 
         success = await self.pdf_task_queue.put(task_item)
@@ -627,18 +624,18 @@ class TaskManager:
             return None
 
         # 根据任务类型获取队列状态
-        if task_data['task_type'] == TaskType.IMAGE_OCR.value:
+        if task_data["task_type"] == TaskType.IMAGE_OCR.value:
             queue_status = await self.image_task_queue.get_task_status(task_id)
         else:
             queue_status = await self.pdf_task_queue.get_task_status(task_id)
 
         if queue_status:
-            task_data['queue_status'] = queue_status
+            task_data["queue_status"] = queue_status
 
         # 如果是PDF任务，获取页面结果
-        if task_data['task_type'] == TaskType.PDF_OCR.value:
+        if task_data["task_type"] == TaskType.PDF_OCR.value:
             page_results = await page_result_model.get_task_page_results(task_id)
-            task_data['page_results'] = page_results
+            task_data["page_results"] = page_results
 
         return task_data
 
@@ -651,33 +648,33 @@ class TaskManager:
             return None
 
         # 计算文件大小（MB）
-        file_size_mb = round(task_data.get('file_size', 0) / (1024 * 1024), 2) if task_data.get('file_size') else None
+        file_size_mb = round(task_data.get("file_size", 0) / (1024 * 1024), 2) if task_data.get("file_size") else None
 
         result = {
-            'task_id': task_id,
-            'status': task_data['status'],
-            'progress': task_data.get('progress', 0),
-            'created_at': task_data['created_at'],
-            'completed_at': task_data.get('completed_at'),
-            'error_message': task_data.get('error_message'),
-            'file_size_mb': file_size_mb
+            "task_id": task_id,
+            "status": task_data["status"],
+            "progress": task_data.get("progress", 0),
+            "created_at": task_data["created_at"],
+            "completed_at": task_data.get("completed_at"),
+            "error_message": task_data.get("error_message"),
+            "file_size_mb": file_size_mb,
         }
 
-        if task_data['status'] == TaskStatus.COMPLETED.value:
+        if task_data["status"] == TaskStatus.COMPLETED.value:
             # 任务完成时记录一次日志
-            if task_data['task_type'] == TaskType.IMAGE_OCR.value:
+            if task_data["task_type"] == TaskType.IMAGE_OCR.value:
                 # 图片任务结果
                 page_results = await page_result_model.get_task_page_results(task_id)
 
                 if page_results:
-                    content = page_results[0].get('content', '')
-                    result['content'] = content
+                    content = page_results[0].get("content", "")
+                    result["content"] = content
 
                     if not content:
                         logger.error(f"图片任务结果内容为空: {task_id}")
                 else:
                     logger.error(f"图片任务没有页面结果: {task_id}")
-                    result['content'] = ''
+                    result["content"] = ""
             else:
                 # PDF任务结果
                 page_results = await page_result_model.get_task_page_results(task_id)
@@ -685,8 +682,8 @@ class TaskManager:
                 contents = []
                 empty_pages = []
                 for page_result in page_results:
-                    page_num = page_result.get('page_number')
-                    content = page_result.get('content', '')
+                    page_num = page_result.get("page_number")
+                    content = page_result.get("content", "")
 
                     if content:
                         contents.append(content)
@@ -696,18 +693,17 @@ class TaskManager:
                 if empty_pages:
                     logger.error(f"PDF任务有 {len(empty_pages)} 个页面内容为空: 页面 {empty_pages}")
 
-                result['content'] = '\n\n'.join(contents)
-                result['page_results'] = page_results
+                result["content"] = "\n\n".join(contents)
+                result["page_results"] = page_results
 
-                if not result['content']:
+                if not result["content"]:
                     logger.error(f"严重: PDF任务所有页面内容都为空! {task_id}")
-        elif task_data['status'] == TaskStatus.CANCELLED.value:
-            result['content'] = ''
+        elif task_data["status"] == TaskStatus.CANCELLED.value:
+            result["content"] = ""
         else:
-            result['content'] = ''
+            result["content"] = ""
 
         return result
-
 
     async def cancel_task(self, task_id: str, reason: str = "管理员手动停止") -> tuple[bool, str]:
         """取消指定任务"""
@@ -716,11 +712,11 @@ class TaskManager:
             if not task:
                 return False, "任务不存在"
 
-            status = task.get('status')
+            status = task.get("status")
             if status in (TaskStatus.COMPLETED.value, TaskStatus.FAILED.value, TaskStatus.CANCELLED.value):
                 return False, "任务已结束"
 
-            task_type_value = task.get('task_type')
+            task_type_value = task.get("task_type")
             if task_type_value == TaskType.IMAGE_OCR.value:
                 queue = self.image_task_queue
                 pool = self.image_worker_pool
@@ -746,7 +742,7 @@ class TaskManager:
                 return True, "已停止任务处理"
 
             latest_task = await task_model.get_task(task_id)
-            if latest_task and latest_task.get('status') == TaskStatus.CANCELLED.value:
+            if latest_task and latest_task.get("status") == TaskStatus.CANCELLED.value:
                 await self._refund_task_quota(latest_task)
                 return True, "任务已取消"
 
@@ -757,7 +753,6 @@ class TaskManager:
         if status:
             return await task_model.get_tasks_by_status(status, limit)
         return await task_model.get_recent_tasks(limit)
-
 
     async def get_task_pages(self, task_id: str) -> list[dict[str, Any]]:
         """获取任务的分页列表和状态"""
@@ -794,23 +789,22 @@ class TaskManager:
             page_stats = self._calculate_page_stats(page_results)
 
             return {
-                'task_info': task_info,
-                'latest_progress': latest_progress,
-                'batches': batches,
-                'page_statistics': page_stats,
-                'detailed_progress': {
-                    'total_pages': task_info.get('total_pages', 0),
-                    'processed_pages': task_info.get('processed_pages', 0),
-                    'failed_pages': task_info.get('failed_pages', 0),
-                    'progress_percentage': task_info.get('progress', 0),
-                    'processing_rate': task_info.get('processing_rate', 0),
-                    'estimated_time_remaining': task_info.get('estimated_time_remaining', 0)
-                }
+                "task_info": task_info,
+                "latest_progress": latest_progress,
+                "batches": batches,
+                "page_statistics": page_stats,
+                "detailed_progress": {
+                    "total_pages": task_info.get("total_pages", 0),
+                    "processed_pages": task_info.get("processed_pages", 0),
+                    "failed_pages": task_info.get("failed_pages", 0),
+                    "progress_percentage": task_info.get("progress", 0),
+                    "processing_rate": task_info.get("processing_rate", 0),
+                    "estimated_time_remaining": task_info.get("estimated_time_remaining", 0),
+                },
             }
         except Exception as e:
             logger.error(f"获取任务详细进度失败 {task_id}: {e}")
             return {}
-
 
     async def _retry_empty_content_page(self, task_id: str, page_number: int, pdf_document, page_processor) -> bool:
         """重试空内容页面"""
@@ -837,8 +831,7 @@ class TaskManager:
             if content:
                 # 更新页面结果
                 await page_result_model.update_page_result(
-                    task_id, page_number, "completed",
-                    content=content, processing_time=0
+                    task_id, page_number, "completed", content=content, processing_time=0
                 )
                 logger.info(f"空内容页面重试成功 {task_id}-{page_number}: 内容长度={len(content)}字符")
                 return True
@@ -852,14 +845,14 @@ class TaskManager:
     def _calculate_page_stats(self, page_results: list[dict[str, Any]]) -> dict[str, Any]:
         """计算页面统计信息"""
         stats = {
-            'total_pages': len(page_results),
-            'completed_pages': 0,
-            'failed_pages': 0,
-            'pending_pages': 0,
-            'processing_pages': 0,
-            'average_processing_time': 0,
-            'total_content_length': 0,
-            'success_rate': 0
+            "total_pages": len(page_results),
+            "completed_pages": 0,
+            "failed_pages": 0,
+            "pending_pages": 0,
+            "processing_pages": 0,
+            "average_processing_time": 0,
+            "total_content_length": 0,
+            "success_rate": 0,
         }
 
         if not page_results:
@@ -869,31 +862,31 @@ class TaskManager:
         processing_time_count = 0
 
         for page in page_results:
-            status = page.get('status', 'pending')
+            status = page.get("status", "pending")
 
-            if status == 'completed':
-                stats['completed_pages'] += 1
-                stats['total_content_length'] += page.get('content_length', 0)
-            elif status == 'failed':
-                stats['failed_pages'] += 1
-            elif status == 'processing':
-                stats['processing_pages'] += 1
+            if status == "completed":
+                stats["completed_pages"] += 1
+                stats["total_content_length"] += page.get("content_length", 0)
+            elif status == "failed":
+                stats["failed_pages"] += 1
+            elif status == "processing":
+                stats["processing_pages"] += 1
             else:
-                stats['pending_pages'] += 1
+                stats["pending_pages"] += 1
 
             # 计算平均处理时间
-            processing_time = page.get('processing_time')
+            processing_time = page.get("processing_time")
             if processing_time:
                 total_processing_time += processing_time
                 processing_time_count += 1
 
         # 计算平均处理时间
         if processing_time_count > 0:
-            stats['average_processing_time'] = total_processing_time / processing_time_count
+            stats["average_processing_time"] = total_processing_time / processing_time_count
 
         # 计算成功率
-        if stats['total_pages'] > 0:
-            stats['success_rate'] = (stats['completed_pages'] / stats['total_pages']) * 100
+        if stats["total_pages"] > 0:
+            stats["success_rate"] = (stats["completed_pages"] / stats["total_pages"]) * 100
 
         return stats
 
@@ -911,36 +904,27 @@ class TaskManager:
             system_health = await system_integration.get_system_health()
 
         return {
-            'queues': {
-                'image': image_queue_stats,
-                'pdf': pdf_queue_stats
-            },
-            'workers': {
-                'image': image_worker_stats,
-                'pdf': pdf_worker_stats
-            },
-            'system_health': system_health,
-            'system': {
-                'initialized': self._initialized,
-                'timestamp': datetime.now(UTC).isoformat()
-            }
+            "queues": {"image": image_queue_stats, "pdf": pdf_queue_stats},
+            "workers": {"image": image_worker_stats, "pdf": pdf_worker_stats},
+            "system_health": system_health,
+            "system": {"initialized": self._initialized, "timestamp": datetime.now(UTC).isoformat()},
         }
 
     async def auto_scale_workers(self):
         """根据队列压力自动调整工作者数量"""
         try:
             queue_pool_pairs = (
-                ('image', self.image_task_queue, self.image_worker_pool),
-                ('pdf', self.pdf_task_queue, self.pdf_worker_pool),
+                ("image", self.image_task_queue, self.image_worker_pool),
+                ("pdf", self.pdf_task_queue, self.pdf_worker_pool),
             )
 
             for label, queue, pool in queue_pool_pairs:
                 queue_stats = await queue.get_queue_stats()
-                pending_count = queue_stats['pending_count']
-                processing_count = queue_stats['processing_count']
+                pending_count = queue_stats["pending_count"]
+                processing_count = queue_stats["processing_count"]
 
                 worker_stats = await pool.get_worker_stats()
-                current_workers = worker_stats['total_workers']
+                current_workers = worker_stats["total_workers"]
                 target_workers = current_workers
 
                 if pending_count > max(1, processing_count) * 2:
@@ -951,12 +935,13 @@ class TaskManager:
                 if target_workers != current_workers:
                     scaled = await pool.scale_workers(target_workers)
                     if scaled:
-                        logger.info(f'自动调整{label}工作者数量到 {target_workers}')
+                        logger.info(f"自动调整{label}工作者数量到 {target_workers}")
         except Exception as e:
-            logger.error(f'自动调整工作者失败: {e}')
+            logger.error(f"自动调整工作者失败: {e}")
 
-    async def _complete_task_monitoring(self, log, system_integration, task_id: str,
-                                        timeout_context, *, success: bool) -> None:
+    async def _complete_task_monitoring(
+        self, log, system_integration, task_id: str, timeout_context, *, success: bool
+    ) -> None:
         """向系统集成上报任务完成状态（best-effort）。
 
         监控/统计属于旁路能力：它失败不得改写任务的成败语义。
@@ -972,9 +957,7 @@ class TaskManager:
         label = "success" if success else "failure"
         log.info(f"complete monitoring {task_id} ({label})")
         try:
-            await system_integration.complete_task_monitoring(
-                task_id, timeout_context, success=success
-            )
+            await system_integration.complete_task_monitoring(task_id, timeout_context, success=success)
         except Exception as monitor_error:
             log.warning(f"complete monitoring failed {task_id} ({label}): {monitor_error}")
 
@@ -1000,9 +983,7 @@ class TaskManager:
 
             log.info(f"begin monitoring {task_id}")
             if system_integration:
-                timeout_context = await system_integration.monitor_task_execution(
-                    task_id, task_item.total_pages
-                )
+                timeout_context = await system_integration.monitor_task_execution(task_id, task_item.total_pages)
                 log.info(f"monitoring enabled for {task_id}")
             else:
                 log.warning(f"system integration unavailable, skip monitoring for {task_id}")
@@ -1014,8 +995,7 @@ class TaskManager:
                     processor_ready = await ensure_page_processor_ready(self.runtime_config, self.api_config)
                     if not processor_ready:
                         log.error(
-                            f"page processor initialization failed for {task_id}; "
-                            "fallback will be used if needed"
+                            f"page processor initialization failed for {task_id}; fallback will be used if needed"
                         )
                     else:
                         log.info(f"page processor reinitialized for {task_id}")
@@ -1035,26 +1015,19 @@ class TaskManager:
                 raise Exception(msg)
 
             log.info(f"task pipeline finished for {task_id}")
-            await self._complete_task_monitoring(
-                log, system_integration, task_id, timeout_context, success=True
-            )
+            await self._complete_task_monitoring(log, system_integration, task_id, timeout_context, success=True)
 
             log.info(f"=== task finished {task_id} ===")
             return result
 
         except Exception as exc:
-            await self._complete_task_monitoring(
-                log, system_integration, task_id, timeout_context, success=False
-            )
+            await self._complete_task_monitoring(log, system_integration, task_id, timeout_context, success=False)
 
             log.error(f"=== task failed {task_id}: {exc} ===")
             log.exception(f"task failure details {task_id}:")
 
             try:
-                await task_model.update_task_status(
-                    task_id, TaskStatus.FAILED,
-                    error_message=str(exc)
-                )
+                await task_model.update_task_status(task_id, TaskStatus.FAILED, error_message=str(exc))
                 log.info(f"task {task_id} status updated to failed")
             except Exception as update_error:
                 log.error(f"failed to update task status {task_id}: {update_error}")
@@ -1074,6 +1047,7 @@ class TaskManager:
                     await system_integration.finalize_task_monitoring(task_id, timeout_context)
                 except Exception as finalize_error:
                     log.warning(f"finalize monitoring failed {task_id}: {finalize_error}")
+
     async def _process_image_task_protected(self, task_item: TaskItem) -> dict[str, Any]:
         """处理图片OCR任务 - 带保护机制"""
         system_integration = get_system_integration()
@@ -1087,7 +1061,7 @@ class TaskManager:
                 operation=_process_image_operation,
                 timeout_level=TimeoutLevel.PAGE_PROCESSING,
                 recovery_strategy=RecoveryStrategy.RETRY,
-                max_retries=self._get_configured_max_retries()
+                max_retries=self._get_configured_max_retries(),
             )
         return await self._process_image_task(task_item)
 
@@ -1096,28 +1070,25 @@ class TaskManager:
 
         log = self._task_logger(task_item)
         start_time = time.time()
-        temp_file_path = task_item.metadata.get('temp_file_path')
+        temp_file_path = task_item.metadata.get("temp_file_path")
         image_data: bytes | None = None
 
         try:
             if temp_file_path:
                 log.info(f"load image bytes from temp file {temp_file_path}")
-                image_data = await asyncio.to_thread(
-                    self._read_file_bytes_sync, temp_file_path
-                )
+                image_data = await asyncio.to_thread(self._read_file_bytes_sync, temp_file_path)
             else:
                 log.info("load inline image bytes from request payload")
                 image_data = task_item.file_data
 
             if not image_data:
-                raise Exception('image data is empty')
+                raise Exception("image data is empty")
 
             # 压缩图片（如果配置了压缩比例）
             # 只压缩大于1MB的图片，避免对小图片的无谓开销
             MIN_COMPRESS_SIZE = 1 * 1024 * 1024  # 1MB
-            if (hasattr(self, 'runtime_config') and self.runtime_config and
-                len(image_data) > MIN_COMPRESS_SIZE):
-                compression_ratio = getattr(self.runtime_config, 'image_compression_ratio', 1.0)
+            if hasattr(self, "runtime_config") and self.runtime_config and len(image_data) > MIN_COMPRESS_SIZE:
+                compression_ratio = getattr(self.runtime_config, "image_compression_ratio", 1.0)
                 if compression_ratio < 1.0:
                     image_data = await self._compress_image_async(image_data, compression_ratio)
 
@@ -1125,56 +1096,41 @@ class TaskManager:
             processing_time = time.time() - start_time
             image_data = None
 
-            await page_result_model.create_page_result(task_item.task_id, 1, 'completed')
+            await page_result_model.create_page_result(task_item.task_id, 1, "completed")
             await page_result_model.update_page_result(
-                task_item.task_id,
-                1,
-                'completed',
-                content=content,
-                processing_time=processing_time
+                task_item.task_id, 1, "completed", content=content, processing_time=processing_time
             )
 
             await task_model.update_task_status(
-                task_item.task_id,
-                TaskStatus.PROCESSING,
-                progress=100.0,
-                processed_pages=1
+                task_item.task_id, TaskStatus.PROCESSING, progress=100.0, processed_pages=1
             )
 
             if self.websocket_manager:
                 page_message = MessageFactory.create_page_completed(
                     task_item.task_id,
                     1,
-                    'completed',
+                    "completed",
                     content_length=len(content) if content else 0,
-                    processing_time=processing_time
+                    processing_time=processing_time,
                 )
-                await self.websocket_manager.send_to_task_subscribers(
-                    task_item.task_id,
-                    page_message.to_dict()
-                )
+                await self.websocket_manager.send_to_task_subscribers(task_item.task_id, page_message.to_dict())
 
             file_size_mb = round(task_item.file_size / (1024 * 1024), 2)
             result_summary = {
-                'total_pages': 1,
-                'successful_pages': 1,
-                'failed_pages': 0,
-                'success_rate': '100.0%',
-                'processing_time': processing_time,
-                'content_length': len(content) if content else 0,
-                'file_size_mb': file_size_mb
+                "total_pages": 1,
+                "successful_pages": 1,
+                "failed_pages": 0,
+                "success_rate": "100.0%",
+                "processing_time": processing_time,
+                "content_length": len(content) if content else 0,
+                "file_size_mb": file_size_mb,
             }
 
             if self.websocket_manager:
                 completed_message = MessageFactory.create_task_completed(
-                    task_item.task_id,
-                    result_summary,
-                    content_preview=content[:500] if content else None
+                    task_item.task_id, result_summary, content_preview=content[:500] if content else None
                 )
-                await self.websocket_manager.send_to_task_subscribers(
-                    task_item.task_id,
-                    completed_message.to_dict()
-                )
+                await self.websocket_manager.send_to_task_subscribers(task_item.task_id, completed_message.to_dict())
 
             log.info(f"image task completed {task_item.task_id} in {processing_time:.2f}s")
             return result_summary
@@ -1182,29 +1138,19 @@ class TaskManager:
         except Exception as exc:
             processing_time = time.time() - start_time
 
-            await page_result_model.create_page_result(task_item.task_id, 1, 'failed')
+            await page_result_model.create_page_result(task_item.task_id, 1, "failed")
             await page_result_model.update_page_result(
-                task_item.task_id,
-                1,
-                'failed',
-                error_message=str(exc),
-                processing_time=processing_time
+                task_item.task_id, 1, "failed", error_message=str(exc), processing_time=processing_time
             )
 
             if self.websocket_manager:
-                failed_message = MessageFactory.create_task_failed(
-                    task_item.task_id,
-                    str(exc),
-                    failed_page=1
-                )
-                await self.websocket_manager.send_to_task_subscribers(
-                    task_item.task_id,
-                    failed_message.to_dict()
-                )
+                failed_message = MessageFactory.create_task_failed(task_item.task_id, str(exc), failed_page=1)
+                await self.websocket_manager.send_to_task_subscribers(task_item.task_id, failed_message.to_dict())
 
             raise
         finally:
             pass
+
     async def _process_pdf_task_protected(self, task_item: TaskItem) -> dict[str, Any]:
         """处理PDF OCR任务 - 带保护机制"""
         system_integration = get_system_integration()
@@ -1218,7 +1164,7 @@ class TaskManager:
                 operation=_process_pdf_operation,
                 timeout_level=TimeoutLevel.TASK_EXECUTION,
                 recovery_strategy=RecoveryStrategy.RETRY,
-                max_retries=self._get_configured_max_retries()
+                max_retries=self._get_configured_max_retries(),
             )
         return await self._process_pdf_task(task_item)
 
@@ -1226,7 +1172,7 @@ class TaskManager:
         """处理PDF OCR任务 - 使用新的分页处理器"""
         log = self._task_logger(task_item)
         start_time = time.time()
-        temp_file_path = task_item.metadata.get('temp_file_path')
+        temp_file_path = task_item.metadata.get("temp_file_path")
 
         try:
             log.info(f"=== 开始PDF任务处理 {task_item.task_id} ===")
@@ -1260,8 +1206,7 @@ class TaskManager:
             # 2. 更新任务状态为处理中
             log.info(f"更新PDF任务状态为处理中 {task_item.task_id}...")
             update_success = await task_model.update_task_status(
-                task_item.task_id, TaskStatus.PROCESSING,
-                progress=0.0, processed_pages=0
+                task_item.task_id, TaskStatus.PROCESSING, progress=0.0, processed_pages=0
             )
             if not update_success:
                 log.error(f"更新PDF任务状态为处理中失败 {task_item.task_id}")
@@ -1289,7 +1234,7 @@ class TaskManager:
 
                 if current_page_processor is not None and is_page_processor_ready():
                     # 检查必要方法
-                    if hasattr(current_page_processor, 'process_pdf_with_pagination'):
+                    if hasattr(current_page_processor, "process_pdf_with_pagination"):
                         log.info("页面处理器可用，包含必要方法")
                         processor_available = True
                         break
@@ -1308,9 +1253,9 @@ class TaskManager:
                             from core.page_processor import (
                                 page_processor as updated_page_processor,
                             )
-                            if (
-                                updated_page_processor is not None
-                                and hasattr(updated_page_processor, 'process_pdf_with_pagination')
+
+                            if updated_page_processor is not None and hasattr(
+                                updated_page_processor, "process_pdf_with_pagination"
                             ):
                                 log.info("页面处理器重新初始化后可用")
                                 processor_available = True
@@ -1337,7 +1282,7 @@ class TaskManager:
                     file_path=temp_file_path,
                     total_pages=task_item.total_pages,
                     websocket_manager=self.websocket_manager,
-                    file_name=task_item.file_name
+                    file_name=task_item.file_name,
                 )
             else:
                 # 传统内存模式
@@ -1346,7 +1291,7 @@ class TaskManager:
                     file_data=task_item.file_data,
                     total_pages=task_item.total_pages,
                     websocket_manager=self.websocket_manager,
-                    file_name=task_item.file_name
+                    file_name=task_item.file_name,
                 )
 
             log.info(f"分页处理结果摘要: {result_summary}")
@@ -1355,8 +1300,10 @@ class TaskManager:
             processing_time = time.time() - start_time
             log.info(f"更新PDF任务状态为完成 {task_item.task_id}...")
             update_success = await task_model.update_task_status(
-                task_item.task_id, TaskStatus.COMPLETED,
-                progress=100.0, processed_pages=result_summary.get('successful_pages', 0)
+                task_item.task_id,
+                TaskStatus.COMPLETED,
+                progress=100.0,
+                processed_pages=result_summary.get("successful_pages", 0),
             )
             if not update_success:
                 log.error(f"更新PDF任务状态为完成失败 {task_item.task_id}")
@@ -1373,12 +1320,12 @@ class TaskManager:
             total_content_length = 0
 
             for page_result in page_results:
-                page_status = page_result.get('status')
-                error_message = page_result.get('error_message', '')
+                page_status = page_result.get("status")
+                error_message = page_result.get("error_message", "")
 
-                if page_status == 'completed':
+                if page_status == "completed":
                     successful_pages += 1
-                    content = page_result.get('content', '')
+                    content = page_result.get("content", "")
                     content_length = len(content) if content else 0
                     total_content_length += content_length
                     log.info(
@@ -1401,13 +1348,14 @@ class TaskManager:
                 try:
                     fixed_pages = 0
                     for page_result in page_results:
-                        if page_result.get('status') == 'completed' and not page_result.get('content'):
-                            page_number = page_result['page_number']
+                        if page_result.get("status") == "completed" and not page_result.get("content"):
+                            page_number = page_result["page_number"]
                             # 安全地获取页面处理器实例
                             try:
                                 from core.page_processor import (
                                     page_processor as retry_page_processor,
                                 )
+
                                 retry_success = await self._retry_empty_content_page(
                                     task_item.task_id, page_number, pdf_document, retry_page_processor
                                 )
@@ -1428,9 +1376,9 @@ class TaskManager:
                         total_content_length = 0
 
                         for page_result in page_results:
-                            if page_result.get('status') == 'completed':
+                            if page_result.get("status") == "completed":
                                 successful_pages += 1
-                                content = page_result.get('content', '')
+                                content = page_result.get("content", "")
                                 content_length = len(content) if content else 0
                                 total_content_length += content_length
                             else:
@@ -1452,23 +1400,17 @@ class TaskManager:
             # 6. 发送任务完成消息
             if self.websocket_manager:
                 log.info(f"发送任务完成WebSocket消息 {task_item.task_id}...")
-                completed_message = MessageFactory.create_task_completed(
-                    task_item.task_id, result_summary
-                )
-                await self.websocket_manager.send_to_task_subscribers(
-                    task_item.task_id, completed_message.to_dict()
-                )
+                completed_message = MessageFactory.create_task_completed(task_item.task_id, result_summary)
+                await self.websocket_manager.send_to_task_subscribers(task_item.task_id, completed_message.to_dict())
                 log.info(f"任务完成消息已发送 {task_item.task_id}")
 
             # 7. 记录OCR活动用于IP滥用检测
             try:
                 task_data = await task_model.get_task(task_item.task_id)
-                if task_data and task_data.get('user_id') and task_data.get('client_ip'):
+                if task_data and task_data.get("user_id") and task_data.get("client_ip"):
                     from models.database import ip_tracking_model
-                    await ip_tracking_model.record_ocr_activity(
-                        task_data['user_id'],
-                        task_data['client_ip']
-                    )
+
+                    await ip_tracking_model.record_ocr_activity(task_data["user_id"], task_data["client_ip"])
                     log.debug(f"已记录OCR活动: 用户={task_data['user_id']}, IP={task_data['client_ip']}")
             except Exception as ip_error:
                 log.error(f"记录OCR活动失败 {task_item.task_id}: {ip_error}")
@@ -1485,8 +1427,7 @@ class TaskManager:
             try:
                 log.info(f"更新PDF任务状态为失败 {task_item.task_id}...")
                 update_success = await task_model.update_task_status(
-                    task_item.task_id, TaskStatus.FAILED,
-                    error_message=str(e)
+                    task_item.task_id, TaskStatus.FAILED, error_message=str(e)
                 )
                 if not update_success:
                     log.error(f"更新PDF任务状态为失败失败 {task_item.task_id}")
@@ -1520,8 +1461,7 @@ class TaskManager:
             # 1. 更新任务状态为处理中
             log.info(f"更新备用PDF任务状态为处理中 {task_item.task_id}...")
             await task_model.update_task_status(
-                task_item.task_id, TaskStatus.PROCESSING,
-                progress=0.0, processed_pages=0
+                task_item.task_id, TaskStatus.PROCESSING, progress=0.0, processed_pages=0
             )
             log.info(f"备用PDF任务状态已更新为处理中 {task_item.task_id}")
 
@@ -1553,7 +1493,7 @@ class TaskManager:
 
                         # 统计批次结果
                         for result in batch_results:
-                            if result.get('success', False):
+                            if result.get("success", False):
                                 successful_pages += 1
                             else:
                                 failed_pages += 1
@@ -1562,13 +1502,16 @@ class TaskManager:
                         progress = (successful_pages + failed_pages) / task_item.total_pages * 100
                         log.info(f"更新备用PDF任务进度 {task_item.task_id}: {progress:.1f}%")
                         await task_model.update_task_status(
-                            task_item.task_id, TaskStatus.PROCESSING,
-                            progress=progress, processed_pages=successful_pages + failed_pages
+                            task_item.task_id,
+                            TaskStatus.PROCESSING,
+                            progress=progress,
+                            processed_pages=successful_pages + failed_pages,
                         )
 
                         # 清空批次并进行垃圾回收
                         batch_pages = []
                         import gc
+
                         gc.collect()
 
                         # 批次间短暂休息，避免内存压力
@@ -1582,8 +1525,7 @@ class TaskManager:
                 # 4. 更新任务状态为完成
                 log.info(f"更新备用PDF任务状态为完成 {task_item.task_id}...")
                 await task_model.update_task_status(
-                    task_item.task_id, TaskStatus.COMPLETED,
-                    progress=100.0, processed_pages=successful_pages
+                    task_item.task_id, TaskStatus.COMPLETED, progress=100.0, processed_pages=successful_pages
                 )
                 log.info(f"备用PDF任务状态已更新为完成 {task_item.task_id}")
 
@@ -1594,21 +1536,19 @@ class TaskManager:
                 # 本方法 except 捕获后，会把「所有页面都已处理成功」的任务改写为
                 # FAILED，并连带触发 _refund_task_quota，任务状态与计费双向错乱。
                 result_summary = {
-                    'total_pages': task_item.total_pages,
-                    'successful_pages': successful_pages,
-                    'failed_pages': failed_pages,
-                    'success_rate': f'{success_rate:.1f}%',
-                    'processing_time': total_time,
-                    'strategy_used': 'fallback',
-                    'avg_time_per_page': total_time / task_item.total_pages if task_item.total_pages > 0 else 0
+                    "total_pages": task_item.total_pages,
+                    "successful_pages": successful_pages,
+                    "failed_pages": failed_pages,
+                    "success_rate": f"{success_rate:.1f}%",
+                    "processing_time": total_time,
+                    "strategy_used": "fallback",
+                    "avg_time_per_page": total_time / task_item.total_pages if task_item.total_pages > 0 else 0,
                 }
 
                 # 6. 发送任务完成消息
                 if self.websocket_manager:
                     log.info(f"发送备用PDF任务完成WebSocket消息 {task_item.task_id}...")
-                    completed_message = MessageFactory.create_task_completed(
-                        task_item.task_id, result_summary
-                    )
+                    completed_message = MessageFactory.create_task_completed(task_item.task_id, result_summary)
                     await self.websocket_manager.send_to_task_subscribers(
                         task_item.task_id, completed_message.to_dict()
                     )
@@ -1617,12 +1557,10 @@ class TaskManager:
                 # 7. 记录OCR活动用于IP滥用检测
                 try:
                     task_data = await task_model.get_task(task_item.task_id)
-                    if task_data and task_data.get('user_id') and task_data.get('client_ip'):
+                    if task_data and task_data.get("user_id") and task_data.get("client_ip"):
                         from models.database import ip_tracking_model
-                        await ip_tracking_model.record_ocr_activity(
-                            task_data['user_id'],
-                            task_data['client_ip']
-                        )
+
+                        await ip_tracking_model.record_ocr_activity(task_data["user_id"], task_data["client_ip"])
                         log.debug(f"已记录OCR活动(备用): 用户={task_data['user_id']}, IP={task_data['client_ip']}")
                 except Exception as ip_error:
                     log.error(f"记录OCR活动失败(备用) {task_item.task_id}: {ip_error}")
@@ -1642,10 +1580,7 @@ class TaskManager:
             # 更新任务状态为失败
             try:
                 log.info(f"更新备用PDF任务状态为失败 {task_item.task_id}...")
-                await task_model.update_task_status(
-                    task_item.task_id, TaskStatus.FAILED,
-                    error_message=str(e)
-                )
+                await task_model.update_task_status(task_item.task_id, TaskStatus.FAILED, error_message=str(e))
                 log.info(f"备用PDF任务状态已更新为失败 {task_item.task_id}")
             except Exception as update_error:
                 log.error(f"更新备用PDF任务状态失败 {task_item.task_id}: {update_error}")
@@ -1669,11 +1604,7 @@ class TaskManager:
                 page_results.append(result)
             except Exception as e:
                 logger.error(f"备用页面处理异常 {task_id}-{page_number}: {e}")
-                page_results.append({
-                    'success': False,
-                    'error': str(e),
-                    'processing_time': 0
-                })
+                page_results.append({"success": False, "error": str(e), "processing_time": 0})
 
         return page_results
 
@@ -1703,17 +1634,16 @@ class TaskManager:
                 # 保存结果到数据库
                 await page_result_model.create_page_result(task_id, page_number, "completed")
                 await page_result_model.update_page_result(
-                    task_id, page_number, "completed",
-                    content=content, processing_time=processing_time
+                    task_id, page_number, "completed", content=content, processing_time=processing_time
                 )
 
                 logger.debug(f"备用页面处理成功 {task_id}-{page_number}: {processing_time:.2f}s")
 
                 return {
-                    'success': True,
-                    'page_number': page_number,
-                    'content_length': len(content) if content else 0,
-                    'processing_time': processing_time
+                    "success": True,
+                    "page_number": page_number,
+                    "content_length": len(content) if content else 0,
+                    "processing_time": processing_time,
                 }
 
         except Exception as e:
@@ -1723,16 +1653,10 @@ class TaskManager:
             # 保存错误结果
             await page_result_model.create_page_result(task_id, page_number, "failed")
             await page_result_model.update_page_result(
-                task_id, page_number, "failed",
-                error_message=str(e), processing_time=processing_time
+                task_id, page_number, "failed", error_message=str(e), processing_time=processing_time
             )
 
-            return {
-                'success': False,
-                'page_number': page_number,
-                'error': str(e),
-                'processing_time': processing_time
-            }
+            return {"success": False, "page_number": page_number, "error": str(e), "processing_time": processing_time}
 
     async def _process_pdf_pages(self, task_item: TaskItem):
         """PDF页面处理生成器 - 优化内存使用和流式处理"""
@@ -1763,6 +1687,7 @@ class TaskManager:
                     batch_pages = []
                     # 强制垃圾回收，释放内存
                     import gc
+
                     gc.collect()
 
                     # 批次间短暂休息，避免内存压力
@@ -1807,11 +1732,7 @@ class TaskManager:
         for i, result in enumerate(results):
             page_number = page_numbers[i]
             if isinstance(result, Exception):
-                yield page_number, None, {
-                    'success': False,
-                    'error': str(result),
-                    'processing_time': 0
-                }
+                yield page_number, None, {"success": False, "error": str(result), "processing_time": 0}
             else:
                 yield result
 
@@ -1843,20 +1764,12 @@ class TaskManager:
             # 清理图片数据
             image_data = None
 
-            return page_number, None, {
-                'success': True,
-                'content': content,
-                'processing_time': processing_time
-            }
+            return page_number, None, {"success": True, "content": content, "processing_time": processing_time}
 
         except Exception as e:
             processing_time = time.time() - page_start_time
             logger.error(f"处理PDF页面 {page_number} 失败: {e}")
-            return page_number, None, {
-                'success': False,
-                'error': str(e),
-                'processing_time': processing_time
-            }
+            return page_number, None, {"success": False, "error": str(e), "processing_time": processing_time}
 
     def _calculate_optimal_dpi(self, page) -> int:
         """根据页面大小计算最优DPI"""
@@ -1912,8 +1825,9 @@ class TaskManager:
         """在线程池中执行图片压缩，避免阻塞事件循环"""
         return await asyncio.to_thread(self._compress_image, image_data, compression_ratio)
 
-    async def _call_ocr_api_protected(self, task_id: str, image_data: bytes,
-                                    semaphore: asyncio.Semaphore | None = None) -> str:
+    async def _call_ocr_api_protected(
+        self, task_id: str, image_data: bytes, semaphore: asyncio.Semaphore | None = None
+    ) -> str:
         """调用受保护的OCR API"""
         system_integration = get_system_integration()
 
@@ -1921,9 +1835,7 @@ class TaskManager:
             return await self._call_ocr_api(task_id, image_data, semaphore)
 
         if system_integration:
-            return await system_integration.protected_api_call(
-                task_id, _api_call_operation, max_retries=1
-            )
+            return await system_integration.protected_api_call(task_id, _api_call_operation, max_retries=1)
         return await self._call_ocr_api(task_id, image_data, semaphore)
 
     async def _call_ocr_api(self, task_id: str, image_data: bytes, semaphore: asyncio.Semaphore | None = None) -> str:
@@ -1964,6 +1876,7 @@ class TaskManager:
             )
             raise
         return parsed_content
+
     async def _refund_task_quota(self, task: dict[str, Any] | None):
         async with self._quota_refund_lock:
             await self._refund_task_quota_locked(task)
@@ -1973,25 +1886,25 @@ class TaskManager:
         if not task:
             return
 
-        task_id = str(task.get('id') or task.get('task_id') or "")
+        task_id = str(task.get("id") or task.get("task_id") or "")
         if task_id and task_id in self._quota_refunded_tasks:
             logger.debug(f"任务 {task_id} 配额已返还，跳过重复返还")
             return
 
-        user_id = task.get('user_id')
+        user_id = task.get("user_id")
         if not user_id:
             return
 
-        if task.get('status') == TaskStatus.COMPLETED.value:
+        if task.get("status") == TaskStatus.COMPLETED.value:
             return
 
         pages_to_refund = 0
-        task_type_value = task.get('task_type')
+        task_type_value = task.get("task_type")
         if task_type_value == TaskType.IMAGE_OCR.value:
             pages_to_refund = 1
         elif task_type_value == TaskType.PDF_OCR.value:
-            total_pages = task.get('total_pages') or 0
-            processed_pages = task.get('processed_pages') or 0
+            total_pages = task.get("total_pages") or 0
+            processed_pages = task.get("processed_pages") or 0
             if total_pages:
                 pages_to_refund = max(total_pages - processed_pages, 0)
 
@@ -2012,8 +1925,7 @@ class TaskManager:
             if task_id:
                 self._quota_refunded_tasks.add(task_id)
             logger.info(
-                f"任务 {task_id or task.get('id', task.get('task_id'))} 已返还 {pages_to_refund} 页配额"
-                f"给用户 {user_id}"
+                f"任务 {task_id or task.get('id', task.get('task_id'))} 已返还 {pages_to_refund} 页配额给用户 {user_id}"
             )
         except Exception as exc:
             logger.error(f"返还用户配额失败 {user_id}: {exc}")
@@ -2025,9 +1937,7 @@ class TaskManager:
 
         try:
             message = MessageFactory.create_task_cancelled(task_id, reason)
-            await self.websocket_manager.send_to_task_subscribers(
-                task_id, message.to_dict()
-            )
+            await self.websocket_manager.send_to_task_subscribers(task_id, message.to_dict())
             logger.info(f"发送任务取消消息: {task_id}")
         except Exception as exc:
             logger.error(f"发送任务取消消息失败 {task_id}: {exc}")
@@ -2044,33 +1954,29 @@ class TaskManager:
                     task_item.task_type.value,
                     task_item.file_name,
                     task_item.total_pages,
-                    estimated_time
+                    estimated_time,
                 )
 
-                await self.websocket_manager.send_to_task_subscribers(
-                    task_item.task_id, message.to_dict()
-                )
+                await self.websocket_manager.send_to_task_subscribers(task_item.task_id, message.to_dict())
 
                 logger.debug(f"发送任务开始消息: {task_item.task_id}")
         except Exception as e:
             logger.error(f"发送任务开始消息失败 {task_item.task_id}: {e}")
 
-    async def _send_error_notification(self, task_id: str, error_type: str,
-                                     error_message: str, severity: str = "error"):
+    async def _send_error_notification(
+        self, task_id: str, error_type: str, error_message: str, severity: str = "error"
+    ):
         """发送错误通知消息"""
         try:
             if self.websocket_manager:
-                message = MessageFactory.create_error_notification(
-                    error_type, error_message, task_id, severity
-                )
+                message = MessageFactory.create_error_notification(error_type, error_message, task_id, severity)
 
-                await self.websocket_manager.send_to_task_subscribers(
-                    task_id, message.to_dict()
-                )
+                await self.websocket_manager.send_to_task_subscribers(task_id, message.to_dict())
 
                 logger.debug(f"发送错误通知消息: {task_id}")
         except Exception as e:
             logger.error(f"发送错误通知消息失败 {task_id}: {e}")
+
 
 # 创建全局任务管理器实例
 def create_task_manager(runtime_config, api_config: dict[str, Any], websocket_manager=None) -> TaskManager:
@@ -2083,8 +1989,8 @@ def create_task_manager(runtime_config, api_config: dict[str, Any], websocket_ma
     global image_worker_pool, pdf_worker_pool
 
     # 从配置中获取并发数
-    image_concurrency = api_config.get('image_concurrency', 2)
-    pdf_concurrency = api_config.get('pdf_concurrency', 2)
+    image_concurrency = api_config.get("image_concurrency", 2)
+    pdf_concurrency = api_config.get("pdf_concurrency", 2)
 
     # min/max 必须拉开成真实区间：原实现 min_workers == max_workers == 并发数，
     # WorkerPool.scale_workers() 的 clamp 恒等于同一个值，镜像的「上限」语义失效。
@@ -2096,31 +2002,29 @@ def create_task_manager(runtime_config, api_config: dict[str, Any], websocket_ma
     # 用魔法字面量 float('inf') 传到 asyncio.wait_for 依赖 CPython 内部对
     # 超大 timeout 的 clamp 实现细节；改用 None 后由 WorkerPool 直接 await。
     image_worker_pool = WorkerPool(
-        image_task_queue,
-        min_workers=image_min,
-        max_workers=image_max,
-        worker_timeout=NO_WORKER_TIMEOUT,
-        name='image'
+        image_task_queue, min_workers=image_min, max_workers=image_max, worker_timeout=NO_WORKER_TIMEOUT, name="image"
     )
 
     pdf_worker_pool = WorkerPool(
-        pdf_task_queue,
-        min_workers=pdf_min,
-        max_workers=pdf_max,
-        worker_timeout=NO_WORKER_TIMEOUT,
-        name='pdf'
+        pdf_task_queue, min_workers=pdf_min, max_workers=pdf_max, worker_timeout=NO_WORKER_TIMEOUT, name="pdf"
     )
 
     logger.info(f"创建工作者池 - 图片并发数: {image_concurrency}, PDF并发数: {pdf_concurrency}")
 
     return TaskManager(
-        image_task_queue, pdf_task_queue,
-        image_worker_pool, pdf_worker_pool,
-        runtime_config, api_config, websocket_manager
+        image_task_queue,
+        pdf_task_queue,
+        image_worker_pool,
+        pdf_worker_pool,
+        runtime_config,
+        api_config,
+        websocket_manager,
     )
+
 
 # 全局任务管理器实例（需要在应用启动时初始化）
 task_manager: TaskManager | None = None
+
 
 async def init_task_manager(runtime_config, api_config: dict[str, Any], websocket_manager=None):
     """
@@ -2154,6 +2058,7 @@ async def init_task_manager(runtime_config, api_config: dict[str, Any], websocke
     else:
         logger.error("全局任务管理器初始化失败")
         raise Exception("任务管理器初始化验证失败")
+
 
 async def shutdown_task_manager():
     """关闭全局任务管理器"""

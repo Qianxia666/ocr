@@ -51,13 +51,9 @@ def _login(client) -> str:
     """注册并登录一个新用户，返回会话 cookie。"""
     username = f"wsb_{uuid.uuid4().hex[:8]}"  # 3-20 字符是注册接口的硬约束
     password = "Passw0rd123"
-    response = client.post(
-        "/api/auth/register", json={"username": username, "password": password}
-    )
+    response = client.post("/api/auth/register", json={"username": username, "password": password})
     assert response.status_code in (200, 201), response.text
-    response = client.post(
-        "/api/auth/login", json={"username": username, "password": password}
-    )
+    response = client.post("/api/auth/login", json={"username": username, "password": password})
     assert response.status_code == 200, response.text
     cookie = client.cookies.get("ocr_session")
     assert cookie, "登录后必须拿到会话 cookie"

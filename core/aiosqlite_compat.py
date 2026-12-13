@@ -4,6 +4,7 @@ Uses the real aiosqlite package when available.  A small sqlite3-backed async
 fallback keeps the service operational in constrained/offline environments.
 The fallback mirrors only the API surface used by this project.
 """
+
 from __future__ import annotations
 
 try:  # pragma: no cover - exercised when dependency is installed

@@ -10,24 +10,30 @@ from core import aiosqlite_compat as aiosqlite
 
 logger = logging.getLogger(__name__)
 
+
 class TaskStatus(Enum):
     """任务状态枚举"""
-    PENDING = "pending"      # 等待处理
+
+    PENDING = "pending"  # 等待处理
     PROCESSING = "processing"  # 正在处理
-    COMPLETED = "completed"   # 已完成
-    FAILED = "failed"        # 失败
-    CANCELLED = "cancelled"   # 已取消
+    COMPLETED = "completed"  # 已完成
+    FAILED = "failed"  # 失败
+    CANCELLED = "cancelled"  # 已取消
+
 
 class TaskType(Enum):
     """任务类型枚举"""
+
     IMAGE_OCR = "image_ocr"  # 图片OCR
-    PDF_OCR = "pdf_ocr"      # PDF OCR
+    PDF_OCR = "pdf_ocr"  # PDF OCR
+
 
 class DatabaseManager:
     """数据库管理器，负责SQLite数据库的初始化和连接管理"""
 
     def __init__(self, db_path: str | None = None):
         import os
+
         # 优先使用环境变量，其次使用 /app/data 目录（Docker），最后使用当前目录
         if db_path is None:
             db_path = os.getenv("DATABASE_PATH", "data/tasks.db")
@@ -169,96 +175,141 @@ class DatabaseManager:
             """)
 
             # 初始化系统设置（如果不存在）
-            await db.execute("""
+            await db.execute(
+                """
                 INSERT OR IGNORE INTO system_settings (key, value, description, updated_at)
                 VALUES ('registration_enabled', 'true', '是否允许新用户注册', ?)
-            """, (datetime.now(UTC).isoformat(),))
+            """,
+                (datetime.now(UTC).isoformat(),),
+            )
 
             # 初始化IP滥用检测设置（从环境变量读取默认值）
             import os
-            ip_abuse_enabled = os.getenv('IP_ABUSE_DETECTION_ENABLED', 'true')
-            ip_abuse_threshold = os.getenv('IP_ABUSE_ACCOUNTS_THRESHOLD', '3')
-            ip_abuse_days = os.getenv('IP_ABUSE_DAYS_WINDOW', '7')
 
-            await db.execute("""
+            ip_abuse_enabled = os.getenv("IP_ABUSE_DETECTION_ENABLED", "true")
+            ip_abuse_threshold = os.getenv("IP_ABUSE_ACCOUNTS_THRESHOLD", "3")
+            ip_abuse_days = os.getenv("IP_ABUSE_DAYS_WINDOW", "7")
+
+            await db.execute(
+                """
                 INSERT OR IGNORE INTO system_settings (key, value, description, updated_at)
                 VALUES ('ip_abuse_detection_enabled', ?, 'IP滥用检测开关', ?)
-            """, (ip_abuse_enabled, datetime.now(UTC).isoformat()))
+            """,
+                (ip_abuse_enabled, datetime.now(UTC).isoformat()),
+            )
 
-            await db.execute("""
+            await db.execute(
+                """
                 INSERT OR IGNORE INTO system_settings (key, value, description, updated_at)
                 VALUES ('ip_abuse_accounts_threshold', ?, '同一IP账户数阈值', ?)
-            """, (ip_abuse_threshold, datetime.now(UTC).isoformat()))
+            """,
+                (ip_abuse_threshold, datetime.now(UTC).isoformat()),
+            )
 
-            await db.execute("""
+            await db.execute(
+                """
                 INSERT OR IGNORE INTO system_settings (key, value, description, updated_at)
                 VALUES ('ip_abuse_days_window', ?, 'IP滥用检测天数窗口', ?)
-            """, (ip_abuse_days, datetime.now(UTC).isoformat()))
+            """,
+                (ip_abuse_days, datetime.now(UTC).isoformat()),
+            )
 
             # 初始化 Turnstile 验证开关设置（从环境变量读取默认值）
-            turnstile_enabled_env = os.getenv('TURNSTILE_ENABLED', '')
-            turnstile_enabled_default = 'false' if not turnstile_enabled_env else turnstile_enabled_env.lower()
+            turnstile_enabled_env = os.getenv("TURNSTILE_ENABLED", "")
+            turnstile_enabled_default = "false" if not turnstile_enabled_env else turnstile_enabled_env.lower()
 
-            await db.execute("""
+            await db.execute(
+                """
                 INSERT OR IGNORE INTO system_settings (key, value, description, updated_at)
                 VALUES ('turnstile_enabled', ?, 'Cloudflare Turnstile 人机验证开关', ?)
-            """, (turnstile_enabled_default, datetime.now(UTC).isoformat()))
+            """,
+                (turnstile_enabled_default, datetime.now(UTC).isoformat()),
+            )
 
             # 初始化广播系统配置
             now = datetime.now(UTC).isoformat()
-            await db.execute("""
+            await db.execute(
+                """
                 INSERT OR IGNORE INTO system_settings (key, value, description, updated_at)
                 VALUES ('broadcast_enabled', 'false', '广播条开关', ?)
-            """, (now,))
+            """,
+                (now,),
+            )
 
-            await db.execute("""
+            await db.execute(
+                """
                 INSERT OR IGNORE INTO system_settings (key, value, description, updated_at)
                 VALUES ('broadcast_message', '欢迎使用OCR系统!', '广播内容', ?)
-            """, (now,))
+            """,
+                (now,),
+            )
 
-            await db.execute("""
+            await db.execute(
+                """
                 INSERT OR IGNORE INTO system_settings (key, value, description, updated_at)
                 VALUES ('broadcast_link', '', '广播链接(可选)', ?)
-            """, (now,))
+            """,
+                (now,),
+            )
 
-            await db.execute("""
+            await db.execute(
+                """
                 INSERT OR IGNORE INTO system_settings (key, value, description, updated_at)
                 VALUES ('broadcast_type', 'info', '广播样式类型(info/warning/success)', ?)
-            """, (now,))
+            """,
+                (now,),
+            )
 
-            await db.execute("""
+            await db.execute(
+                """
                 INSERT OR IGNORE INTO system_settings (key, value, description, updated_at)
                 VALUES ('broadcast_closable', 'true', '是否可关闭', ?)
-            """, (now,))
+            """,
+                (now,),
+            )
 
             # 初始化公告系统配置
-            await db.execute("""
+            await db.execute(
+                """
                 INSERT OR IGNORE INTO system_settings (key, value, description, updated_at)
                 VALUES ('announcement_enabled', 'false', '公告功能开关', ?)
-            """, (now,))
+            """,
+                (now,),
+            )
 
-            await db.execute("""
+            await db.execute(
+                """
                 INSERT OR IGNORE INTO system_settings (key, value, description, updated_at)
                 VALUES ('announcement_content', '# 欢迎使用本系统！\n\n请注意及时保存您的工作。',
                         '公告内容(Markdown格式)', ?)
-            """, (now,))
+            """,
+                (now,),
+            )
 
-            await db.execute("""
+            await db.execute(
+                """
                 INSERT OR IGNORE INTO system_settings (key, value, description, updated_at)
                 VALUES ('announcement_type', 'info', '公告样式类型(info/warning/success/error)', ?)
-            """, (now,))
+            """,
+                (now,),
+            )
 
-            await db.execute("""
+            await db.execute(
+                """
                 INSERT OR IGNORE INTO system_settings (key, value, description, updated_at)
                 VALUES ('announcement_closable', 'true', '是否可关闭', ?)
-            """, (now,))
+            """,
+                (now,),
+            )
 
             # 初始化默认用户协议
-            await db.execute("""
+            await db.execute(
+                """
                 INSERT OR IGNORE INTO user_agreements (id, content, version, is_active, created_at, updated_at)
                 VALUES (1, ?, 1, 1, ?, ?)
-            """, (
-                """# 用户服务协议
+            """,
+                (
+                    """# 用户服务协议
 
 欢迎使用本OCR服务平台!
 
@@ -287,9 +338,10 @@ class DatabaseManager:
 本协议可能会不定期更新,请定期查看最新版本。
 
 感谢您的使用!""",
-                now,
-                now
-            ))
+                    now,
+                    now,
+                ),
+            )
 
             # 创建任务表
             await db.execute("""
@@ -412,18 +464,15 @@ class DatabaseManager:
                     user_columns = await cursor.fetchall()
                     user_column_names = [col[1] for col in user_columns]
 
-                if 'session_expires_at' not in user_column_names and len(user_column_names) > 0:
+                if "session_expires_at" not in user_column_names and len(user_column_names) > 0:
                     logger.warning("检测到旧的users表结构，正在添加session_expires_at列...")
                     try:
                         await db.execute(
-                            "ALTER TABLE users ADD COLUMN session_expires_at "
-                            "TEXT DEFAULT (datetime('now','+7 days'))"
+                            "ALTER TABLE users ADD COLUMN session_expires_at TEXT DEFAULT (datetime('now','+7 days'))"
                         )
                     except sqlite3.OperationalError as alter_error:
                         # 低版本 SQLite 不允许 ADD COLUMN 使用非恒定默认值，退化为「加列 + 回填」
-                        logger.warning(
-                            "直接添加带默认值的列失败(%s)，改用回填方式迁移", alter_error
-                        )
+                        logger.warning("直接添加带默认值的列失败(%s)，改用回填方式迁移", alter_error)
                         await db.execute("ALTER TABLE users ADD COLUMN session_expires_at TEXT")
                         await db.execute("""
                             UPDATE users SET session_expires_at = datetime('now','+7 days')
@@ -437,28 +486,23 @@ class DatabaseManager:
             await db.execute("CREATE INDEX IF NOT EXISTS idx_moderation_logs_task_id ON moderation_logs (task_id)")
             await db.execute("CREATE INDEX IF NOT EXISTS idx_moderation_logs_action ON moderation_logs (action)")
             await db.execute(
-                "CREATE INDEX IF NOT EXISTS idx_moderation_logs_created_at "
-                "ON moderation_logs (created_at)"
+                "CREATE INDEX IF NOT EXISTS idx_moderation_logs_created_at ON moderation_logs (created_at)"
             )
 
             # 兑换码表索引
             await db.execute(
-                "CREATE INDEX IF NOT EXISTS idx_redemption_codes_is_active "
-                "ON redemption_codes (is_active)"
+                "CREATE INDEX IF NOT EXISTS idx_redemption_codes_is_active ON redemption_codes (is_active)"
             )
             await db.execute(
-                "CREATE INDEX IF NOT EXISTS idx_redemption_codes_created_by "
-                "ON redemption_codes (created_by)"
+                "CREATE INDEX IF NOT EXISTS idx_redemption_codes_created_by ON redemption_codes (created_by)"
             )
             await db.execute(
-                "CREATE INDEX IF NOT EXISTS idx_redemption_codes_expires_at "
-                "ON redemption_codes (expires_at)"
+                "CREATE INDEX IF NOT EXISTS idx_redemption_codes_expires_at ON redemption_codes (expires_at)"
             )
 
             # 兑换记录表索引
             await db.execute(
-                "CREATE INDEX IF NOT EXISTS idx_redemption_history_user_id "
-                "ON redemption_history (user_id)"
+                "CREATE INDEX IF NOT EXISTS idx_redemption_history_user_id ON redemption_history (user_id)"
             )
             await db.execute("CREATE INDEX IF NOT EXISTS idx_redemption_history_code ON redemption_history (code)")
             try:
@@ -472,16 +516,13 @@ class DatabaseManager:
 
             # 注册令牌表索引
             await db.execute(
-                "CREATE INDEX IF NOT EXISTS idx_registration_tokens_is_active "
-                "ON registration_tokens (is_active)"
+                "CREATE INDEX IF NOT EXISTS idx_registration_tokens_is_active ON registration_tokens (is_active)"
             )
             await db.execute(
-                "CREATE INDEX IF NOT EXISTS idx_registration_tokens_created_by "
-                "ON registration_tokens (created_by)"
+                "CREATE INDEX IF NOT EXISTS idx_registration_tokens_created_by ON registration_tokens (created_by)"
             )
             await db.execute(
-                "CREATE INDEX IF NOT EXISTS idx_registration_tokens_expires_at "
-                "ON registration_tokens (expires_at)"
+                "CREATE INDEX IF NOT EXISTS idx_registration_tokens_expires_at ON registration_tokens (expires_at)"
             )
 
             # 注册令牌使用记录表索引
@@ -490,16 +531,14 @@ class DatabaseManager:
                 "ON registration_token_history (user_id)"
             )
             await db.execute(
-                "CREATE INDEX IF NOT EXISTS idx_registration_token_history_token "
-                "ON registration_token_history (token)"
+                "CREATE INDEX IF NOT EXISTS idx_registration_token_history_token ON registration_token_history (token)"
             )
 
             # OCR IP跟踪表索引
             await db.execute("CREATE INDEX IF NOT EXISTS idx_ocr_ip_tracking_user_id ON ocr_ip_tracking (user_id)")
             await db.execute("CREATE INDEX IF NOT EXISTS idx_ocr_ip_tracking_client_ip ON ocr_ip_tracking (client_ip)")
             await db.execute(
-                "CREATE INDEX IF NOT EXISTS idx_ocr_ip_tracking_created_at "
-                "ON ocr_ip_tracking (created_at)"
+                "CREATE INDEX IF NOT EXISTS idx_ocr_ip_tracking_created_at ON ocr_ip_tracking (created_at)"
             )
 
             # 用户协议表索引
@@ -521,14 +560,14 @@ class DatabaseManager:
                     columns = await cursor.fetchall()
                     column_names = [col[1] for col in columns]
 
-                    if 'user_id' not in column_names and len(column_names) > 0:
+                    if "user_id" not in column_names and len(column_names) > 0:
                         # 旧表存在但没有user_id列，需要迁移
                         logger.warning("检测到旧的tasks表结构，正在添加user_id列...")
                         await db.execute("ALTER TABLE tasks ADD COLUMN user_id TEXT")
                         logger.info("tasks表迁移完成，已添加user_id列")
 
                     # 检查client_ip列是否存在，如果不存在则添加
-                    if 'client_ip' not in column_names and len(column_names) > 0:
+                    if "client_ip" not in column_names and len(column_names) > 0:
                         logger.warning("检测到tasks表缺少client_ip列，正在添加...")
                         await db.execute("ALTER TABLE tasks ADD COLUMN client_ip TEXT")
                         logger.info("tasks表迁移完成，已添加client_ip列")
@@ -576,41 +615,47 @@ class DatabaseManager:
         finally:
             await connection.close()
 
+
 class TaskModel:
     """任务模型，提供任务相关的数据库操作"""
 
     def __init__(self, db_manager: DatabaseManager):
         self.db_manager = db_manager
 
-    async def create_task(self,
-                         task_id: str,
-                         task_type: TaskType,
-                         file_name: str,
-                         file_size: int,
-                         total_pages: int = 1,
-                         user_id: str | None = None,
-                         client_ip: str | None = None,
-                         metadata: dict[str, Any] | None = None) -> bool:
+    async def create_task(
+        self,
+        task_id: str,
+        task_type: TaskType,
+        file_name: str,
+        file_size: int,
+        total_pages: int = 1,
+        user_id: str | None = None,
+        client_ip: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> bool:
         """创建新任务"""
         try:
             async with self.db_manager.get_connection() as db:
-                await db.execute("""
+                await db.execute(
+                    """
                     INSERT INTO tasks (
                         id, user_id, task_type, status, file_name, file_size,
                         total_pages, client_ip, created_at, metadata
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, (
-                    task_id,
-                    user_id,
-                    task_type.value,
-                    TaskStatus.PENDING.value,
-                    file_name,
-                    file_size,
-                    total_pages,
-                    client_ip,
-                    datetime.now(UTC).isoformat(),
-                    json.dumps(metadata) if metadata else None
-                ))
+                """,
+                    (
+                        task_id,
+                        user_id,
+                        task_type.value,
+                        TaskStatus.PENDING.value,
+                        file_name,
+                        file_size,
+                        total_pages,
+                        client_ip,
+                        datetime.now(UTC).isoformat(),
+                        json.dumps(metadata) if metadata else None,
+                    ),
+                )
                 await db.commit()
                 logger.info(f"任务 {task_id} 创建成功 (用户: {user_id}, IP: {client_ip})")
                 return True
@@ -623,32 +668,37 @@ class TaskModel:
         try:
             async with self.db_manager.get_connection() as db:
                 db.row_factory = aiosqlite.Row
-                async with db.execute("""
+                async with db.execute(
+                    """
                     SELECT * FROM tasks WHERE id = ?
-                """, (task_id,)) as cursor:
+                """,
+                    (task_id,),
+                ) as cursor:
                     row = await cursor.fetchone()
                     if row:
                         task = dict(row)
                         # 解析JSON字段
-                        if task.get('metadata'):
-                            task['metadata'] = json.loads(task['metadata'])
-                        if task.get('result_summary'):
-                            task['result_summary'] = json.loads(task['result_summary'])
+                        if task.get("metadata"):
+                            task["metadata"] = json.loads(task["metadata"])
+                        if task.get("result_summary"):
+                            task["result_summary"] = json.loads(task["result_summary"])
                         return task
                     return None
         except Exception as e:
             logger.error(f"获取任务失败 {task_id}: {e}")
             return None
 
-    async def update_task_status(self,
-                                task_id: str,
-                                status: TaskStatus,
-                                error_message: str | None = None,
-                                progress: float | None = None,
-                                processed_pages: int | None = None,
-                                failed_pages: int | None = None,
-                                processing_rate: float | None = None,
-                                estimated_time_remaining: int | None = None) -> bool:
+    async def update_task_status(
+        self,
+        task_id: str,
+        status: TaskStatus,
+        error_message: str | None = None,
+        progress: float | None = None,
+        processed_pages: int | None = None,
+        failed_pages: int | None = None,
+        processing_rate: float | None = None,
+        estimated_time_remaining: int | None = None,
+    ) -> bool:
         """更新任务状态"""
         try:
             async with self.db_manager.get_connection() as db:
@@ -690,24 +740,28 @@ class TaskModel:
 
                 values.append(task_id)
 
-                await db.execute(f"""
-                    UPDATE tasks SET {', '.join(fields)} WHERE id = ?
-                """, values)
+                await db.execute(
+                    f"""
+                    UPDATE tasks SET {", ".join(fields)} WHERE id = ?
+                """,
+                    values,
+                )
                 await db.commit()
                 return True
         except Exception as e:
             logger.error(f"更新任务状态失败 {task_id}: {e}")
             return False
 
-    async def update_task_result_summary(self,
-                                       task_id: str,
-                                       result_summary: dict[str, Any]) -> bool:
+    async def update_task_result_summary(self, task_id: str, result_summary: dict[str, Any]) -> bool:
         """更新任务结果摘要"""
         try:
             async with self.db_manager.get_connection() as db:
-                await db.execute("""
+                await db.execute(
+                    """
                     UPDATE tasks SET result_summary = ? WHERE id = ?
-                """, (json.dumps(result_summary), task_id))
+                """,
+                    (json.dumps(result_summary), task_id),
+                )
                 await db.commit()
                 return True
         except Exception as e:
@@ -719,18 +773,21 @@ class TaskModel:
         try:
             async with self.db_manager.get_connection() as db:
                 db.row_factory = aiosqlite.Row
-                async with db.execute("""
+                async with db.execute(
+                    """
                     SELECT * FROM tasks WHERE status = ?
                     ORDER BY created_at ASC LIMIT ?
-                """, (status.value, limit)) as cursor:
+                """,
+                    (status.value, limit),
+                ) as cursor:
                     rows = await cursor.fetchall()
                     tasks = []
                     for row in rows:
                         task = dict(row)
-                        if task.get('metadata'):
-                            task['metadata'] = json.loads(task['metadata'])
-                        if task.get('result_summary'):
-                            task['result_summary'] = json.loads(task['result_summary'])
+                        if task.get("metadata"):
+                            task["metadata"] = json.loads(task["metadata"])
+                        if task.get("result_summary"):
+                            task["result_summary"] = json.loads(task["result_summary"])
                         tasks.append(task)
                     return tasks
         except Exception as e:
@@ -771,10 +828,10 @@ class TaskModel:
                     tasks = []
                     for row in rows:
                         task = dict(row)
-                        if task.get('metadata'):
-                            task['metadata'] = json.loads(task['metadata'])
-                        if task.get('result_summary'):
-                            task['result_summary'] = json.loads(task['result_summary'])
+                        if task.get("metadata"):
+                            task["metadata"] = json.loads(task["metadata"])
+                        if task.get("result_summary"):
+                            task["result_summary"] = json.loads(task["result_summary"])
                         tasks.append(task)
                     return tasks
         except Exception as e:
@@ -901,18 +958,19 @@ class TaskModel:
                     row = await cursor.fetchone()
                     if row:
                         return {
-                            'total_tasks': row[0] or 0,
-                            'completed_tasks': row[1] or 0,
-                            'failed_tasks': row[2] or 0,
-                            'processing_tasks': row[3] or 0,
-                            'pending_tasks': row[4] or 0,
-                            'total_pages': row[5] or 0,
-                            'processed_pages': row[6] or 0
+                            "total_tasks": row[0] or 0,
+                            "completed_tasks": row[1] or 0,
+                            "failed_tasks": row[2] or 0,
+                            "processing_tasks": row[3] or 0,
+                            "pending_tasks": row[4] or 0,
+                            "total_pages": row[5] or 0,
+                            "processed_pages": row[6] or 0,
                         }
                     return {}
         except Exception as e:
             logger.error(f"获取任务统计失败: {e}")
             return {}
+
 
 class PageResultModel:
     """页面结果模型，提供页面处理结果相关的数据库操作"""
@@ -920,10 +978,7 @@ class PageResultModel:
     def __init__(self, db_manager: DatabaseManager):
         self.db_manager = db_manager
 
-    async def create_page_result(self,
-                               task_id: str,
-                               page_number: int,
-                               status: str = "pending") -> bool:
+    async def create_page_result(self, task_id: str, page_number: int, status: str = "pending") -> bool:
         """创建页面处理结果记录（幂等）。
 
         语义是「确保该页存在一条记录」，不是「覆盖」。原实现用
@@ -937,31 +992,31 @@ class PageResultModel:
         """
         try:
             async with self.db_manager.get_connection() as db:
-                await db.execute("""
+                await db.execute(
+                    """
                     INSERT OR IGNORE INTO page_results (
                         task_id, page_number, status, created_at
                     ) VALUES (?, ?, ?, ?)
-                """, (
-                    task_id,
-                    page_number,
-                    status,
-                    datetime.now(UTC).isoformat()
-                ))
+                """,
+                    (task_id, page_number, status, datetime.now(UTC).isoformat()),
+                )
                 await db.commit()
                 return True
         except Exception as e:
             logger.error(f"创建页面结果失败 {task_id}-{page_number}: {e}")
             return False
 
-    async def update_page_result(self,
-                               task_id: str,
-                               page_number: int,
-                               status: str,
-                               content: str | None = None,
-                               error_message: str | None = None,
-                               processing_time: float | None = None,
-                               batch_id: str | None = None,
-                               retry_count: int | None = None) -> bool:
+    async def update_page_result(
+        self,
+        task_id: str,
+        page_number: int,
+        status: str,
+        content: str | None = None,
+        error_message: str | None = None,
+        processing_time: float | None = None,
+        batch_id: str | None = None,
+        retry_count: int | None = None,
+    ) -> bool:
         """更新页面处理结果"""
         try:
             async with self.db_manager.get_connection() as db:
@@ -1001,10 +1056,13 @@ class PageResultModel:
 
                 values.extend([task_id, page_number])
 
-                await db.execute(f"""
-                    UPDATE page_results SET {', '.join(fields)}
+                await db.execute(
+                    f"""
+                    UPDATE page_results SET {", ".join(fields)}
                     WHERE task_id = ? AND page_number = ?
-                """, values)
+                """,
+                    values,
+                )
                 await db.commit()
                 return True
         except Exception as e:
@@ -1016,11 +1074,14 @@ class PageResultModel:
         try:
             async with self.db_manager.get_connection() as db:
                 db.row_factory = aiosqlite.Row
-                async with db.execute("""
+                async with db.execute(
+                    """
                     SELECT * FROM page_results
                     WHERE task_id = ?
                     ORDER BY page_number ASC
-                """, (task_id,)) as cursor:
+                """,
+                    (task_id,),
+                ) as cursor:
                     rows = await cursor.fetchall()
                     return [dict(row) for row in rows]
         except Exception as e:
@@ -1032,15 +1093,19 @@ class PageResultModel:
         try:
             async with self.db_manager.get_connection() as db:
                 db.row_factory = aiosqlite.Row
-                async with db.execute("""
+                async with db.execute(
+                    """
                     SELECT * FROM page_results
                     WHERE task_id = ? AND page_number = ?
-                """, (task_id, page_number)) as cursor:
+                """,
+                    (task_id, page_number),
+                ) as cursor:
                     row = await cursor.fetchone()
                     return dict(row) if row else None
         except Exception as e:
             logger.error(f"获取页面结果失败 {task_id}-{page_number}: {e}")
             return None
+
 
 class TaskProgressModel:
     """任务进度模型，提供进度跟踪相关的数据库操作"""
@@ -1048,34 +1113,39 @@ class TaskProgressModel:
     def __init__(self, db_manager: DatabaseManager):
         self.db_manager = db_manager
 
-    async def record_progress(self,
-                             task_id: str,
-                             progress: float,
-                             processed_pages: int,
-                             failed_pages: int,
-                             processing_rate: float | None = None,
-                             estimated_time_remaining: int | None = None,
-                             current_batch_id: str | None = None,
-                             message: str | None = None) -> bool:
+    async def record_progress(
+        self,
+        task_id: str,
+        progress: float,
+        processed_pages: int,
+        failed_pages: int,
+        processing_rate: float | None = None,
+        estimated_time_remaining: int | None = None,
+        current_batch_id: str | None = None,
+        message: str | None = None,
+    ) -> bool:
         """记录任务进度"""
         try:
             async with self.db_manager.get_connection() as db:
-                await db.execute("""
+                await db.execute(
+                    """
                     INSERT INTO task_progress (
                         task_id, timestamp, progress, processed_pages, failed_pages,
                         processing_rate, estimated_time_remaining, current_batch_id, message
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, (
-                    task_id,
-                    datetime.now(UTC).isoformat(),
-                    progress,
-                    processed_pages,
-                    failed_pages,
-                    processing_rate,
-                    estimated_time_remaining,
-                    current_batch_id,
-                    message
-                ))
+                """,
+                    (
+                        task_id,
+                        datetime.now(UTC).isoformat(),
+                        progress,
+                        processed_pages,
+                        failed_pages,
+                        processing_rate,
+                        estimated_time_remaining,
+                        current_batch_id,
+                        message,
+                    ),
+                )
                 await db.commit()
                 return True
         except Exception as e:
@@ -1087,11 +1157,14 @@ class TaskProgressModel:
         try:
             async with self.db_manager.get_connection() as db:
                 db.row_factory = aiosqlite.Row
-                async with db.execute("""
+                async with db.execute(
+                    """
                     SELECT * FROM task_progress
                     WHERE task_id = ?
                     ORDER BY timestamp DESC LIMIT ?
-                """, (task_id, limit)) as cursor:
+                """,
+                    (task_id, limit),
+                ) as cursor:
                     rows = await cursor.fetchall()
                     return [dict(row) for row in rows]
         except Exception as e:
@@ -1103,16 +1176,20 @@ class TaskProgressModel:
         try:
             async with self.db_manager.get_connection() as db:
                 db.row_factory = aiosqlite.Row
-                async with db.execute("""
+                async with db.execute(
+                    """
                     SELECT * FROM task_progress
                     WHERE task_id = ?
                     ORDER BY timestamp DESC LIMIT 1
-                """, (task_id,)) as cursor:
+                """,
+                    (task_id,),
+                ) as cursor:
                     row = await cursor.fetchone()
                     return dict(row) if row else None
         except Exception as e:
             logger.error(f"获取任务最新进度失败 {task_id}: {e}")
             return None
+
 
 class PageBatchModel:
     """页面批次模型，提供批次处理相关的数据库操作"""
@@ -1120,42 +1197,35 @@ class PageBatchModel:
     def __init__(self, db_manager: DatabaseManager):
         self.db_manager = db_manager
 
-    async def create_batch(self,
-                          batch_id: str,
-                          task_id: str,
-                          batch_number: int,
-                          page_start: int,
-                          page_end: int,
-                          pages_count: int) -> bool:
+    async def create_batch(
+        self, batch_id: str, task_id: str, batch_number: int, page_start: int, page_end: int, pages_count: int
+    ) -> bool:
         """创建页面批次"""
         try:
             async with self.db_manager.get_connection() as db:
-                await db.execute("""
+                await db.execute(
+                    """
                     INSERT INTO page_batches (
                         id, task_id, batch_number, page_start, page_end,
                         pages_count, created_at
                     ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, (
-                    batch_id,
-                    task_id,
-                    batch_number,
-                    page_start,
-                    page_end,
-                    pages_count,
-                    datetime.now(UTC).isoformat()
-                ))
+                """,
+                    (batch_id, task_id, batch_number, page_start, page_end, pages_count, datetime.now(UTC).isoformat()),
+                )
                 await db.commit()
                 return True
         except Exception as e:
             logger.error(f"创建批次失败 {batch_id}: {e}")
             return False
 
-    async def update_batch_status(self,
-                                 batch_id: str,
-                                 status: str,
-                                 processed_pages: int | None = None,
-                                 failed_pages: int | None = None,
-                                 processing_time: float | None = None) -> bool:
+    async def update_batch_status(
+        self,
+        batch_id: str,
+        status: str,
+        processed_pages: int | None = None,
+        failed_pages: int | None = None,
+        processing_time: float | None = None,
+    ) -> bool:
         """更新批次状态"""
         try:
             async with self.db_manager.get_connection() as db:
@@ -1184,9 +1254,12 @@ class PageBatchModel:
 
                 values.append(batch_id)
 
-                await db.execute(f"""
-                    UPDATE page_batches SET {', '.join(fields)} WHERE id = ?
-                """, values)
+                await db.execute(
+                    f"""
+                    UPDATE page_batches SET {", ".join(fields)} WHERE id = ?
+                """,
+                    values,
+                )
                 await db.commit()
                 return True
         except Exception as e:
@@ -1198,11 +1271,14 @@ class PageBatchModel:
         try:
             async with self.db_manager.get_connection() as db:
                 db.row_factory = aiosqlite.Row
-                async with db.execute("""
+                async with db.execute(
+                    """
                     SELECT * FROM page_batches
                     WHERE task_id = ?
                     ORDER BY batch_number ASC
-                """, (task_id,)) as cursor:
+                """,
+                    (task_id,),
+                ) as cursor:
                     rows = await cursor.fetchall()
                     return [dict(row) for row in rows]
         except Exception as e:
@@ -1214,14 +1290,18 @@ class PageBatchModel:
         try:
             async with self.db_manager.get_connection() as db:
                 db.row_factory = aiosqlite.Row
-                async with db.execute("""
+                async with db.execute(
+                    """
                     SELECT * FROM page_batches WHERE id = ?
-                """, (batch_id,)) as cursor:
+                """,
+                    (batch_id,),
+                ) as cursor:
                     row = await cursor.fetchone()
                     return dict(row) if row else None
         except Exception as e:
             logger.error(f"获取批次信息失败 {batch_id}: {e}")
             return None
+
 
 class IPTrackingModel:
     """IP跟踪模型，提供OCR IP滥用检测相关的数据库操作"""
@@ -1233,10 +1313,13 @@ class IPTrackingModel:
         """记录用户OCR活动的IP地址"""
         try:
             async with self.db_manager.get_connection() as db:
-                await db.execute("""
+                await db.execute(
+                    """
                     INSERT INTO ocr_ip_tracking (user_id, client_ip, created_at)
                     VALUES (?, ?, ?)
-                """, (user_id, client_ip, datetime.now(UTC).isoformat()))
+                """,
+                    (user_id, client_ip, datetime.now(UTC).isoformat()),
+                )
                 await db.commit()
                 logger.debug(f"记录OCR活动: 用户 {user_id}, IP {client_ip}")
                 return True
@@ -1262,49 +1345,56 @@ class IPTrackingModel:
                         # 不能因为一个 ValueError 让 enabled/threshold/days 全部回落到默认值，
                         # 那会静默重置管理员保存的检测策略。
                         try:
-                            if key == 'ip_abuse_detection_enabled':
-                                settings['enabled'] = str(value).strip().lower() == 'true'
-                            elif key == 'ip_abuse_accounts_threshold':
-                                settings['threshold'] = int(value)
-                            elif key == 'ip_abuse_days_window':
-                                settings['days'] = int(value)
+                            if key == "ip_abuse_detection_enabled":
+                                settings["enabled"] = str(value).strip().lower() == "true"
+                            elif key == "ip_abuse_accounts_threshold":
+                                settings["threshold"] = int(value)
+                            elif key == "ip_abuse_days_window":
+                                settings["days"] = int(value)
                         except (TypeError, ValueError):
-                            logger.warning(
-                                "IP滥用检测配置项取值非法，已忽略: %s=%r", key, value
-                            )
+                            logger.warning("IP滥用检测配置项取值非法，已忽略: %s=%r", key, value)
                     return settings
         except Exception as e:
             logger.error(f"获取IP滥用检测配置失败: {e}")
-            return {'enabled': True, 'threshold': 3, 'days': 7}
+            return {"enabled": True, "threshold": 3, "days": 7}
 
-    async def update_settings(self, enabled: bool | None = None,
-                            threshold: int | None = None,
-                            days: int | None = None) -> bool:
+    async def update_settings(
+        self, enabled: bool | None = None, threshold: int | None = None, days: int | None = None
+    ) -> bool:
         """更新IP滥用检测配置"""
         try:
             async with self.db_manager.get_connection() as db:
                 now = datetime.now(UTC).isoformat()
 
                 if enabled is not None:
-                    await db.execute("""
+                    await db.execute(
+                        """
                         UPDATE system_settings
                         SET value = ?, updated_at = ?
                         WHERE key = 'ip_abuse_detection_enabled'
-                    """, ('true' if enabled else 'false', now))
+                    """,
+                        ("true" if enabled else "false", now),
+                    )
 
                 if threshold is not None:
-                    await db.execute("""
+                    await db.execute(
+                        """
                         UPDATE system_settings
                         SET value = ?, updated_at = ?
                         WHERE key = 'ip_abuse_accounts_threshold'
-                    """, (str(threshold), now))
+                    """,
+                        (str(threshold), now),
+                    )
 
                 if days is not None:
-                    await db.execute("""
+                    await db.execute(
+                        """
                         UPDATE system_settings
                         SET value = ?, updated_at = ?
                         WHERE key = 'ip_abuse_days_window'
-                    """, (str(days), now))
+                    """,
+                        (str(days), now),
+                    )
 
                 await db.commit()
                 logger.info(f"更新IP滥用检测配置: enabled={enabled}, threshold={threshold}, days={days}")
@@ -1319,22 +1409,24 @@ class IPTrackingModel:
             settings = await self.get_settings()
 
             # 如果检测未启用，直接返回
-            if not settings.get('enabled', True):
+            if not settings.get("enabled", True):
                 logger.debug("IP滥用检测已禁用，跳过检查")
-                return {'status': 'disabled', 'suspended_count': 0}
+                return {"status": "disabled", "suspended_count": 0}
 
-            threshold = settings.get('threshold', 3)
-            days = settings.get('days', 7)
+            threshold = settings.get("threshold", 3)
+            days = settings.get("days", 7)
 
             # 计算时间窗口
             from datetime import timedelta
+
             time_window = (datetime.now(UTC) - timedelta(days=days)).isoformat()
 
             async with self.db_manager.get_connection() as db:
                 db.row_factory = aiosqlite.Row
 
                 # 查询在时间窗口内，同一IP使用的不同用户数量（仅统计未被禁用的用户）
-                async with db.execute("""
+                async with db.execute(
+                    """
                     SELECT t.client_ip,
                            COUNT(DISTINCT t.user_id) as user_count,
                            GROUP_CONCAT(DISTINCT t.user_id) as user_ids
@@ -1344,7 +1436,9 @@ class IPTrackingModel:
                       AND u.is_disabled = 0
                     GROUP BY t.client_ip
                     HAVING user_count >= ?
-                """, (time_window, threshold)) as cursor:
+                """,
+                    (time_window, threshold),
+                ) as cursor:
                     abuse_ips = await cursor.fetchall()
 
                 suspended_users = []
@@ -1353,7 +1447,7 @@ class IPTrackingModel:
                     client_ip = row[0]
                     user_count = row[1]
                     user_ids_str = row[2]
-                    user_ids = user_ids_str.split(',') if user_ids_str else []
+                    user_ids = user_ids_str.split(",") if user_ids_str else []
 
                     logger.warning(f"检测到IP滥用: IP {client_ip} 在 {days} 天内被 {user_count} 个账户使用")
 
@@ -1361,9 +1455,7 @@ class IPTrackingModel:
                     has_admin = False
                     for user_id in user_ids:
                         try:
-                            async with db.execute(
-                                "SELECT is_admin FROM users WHERE id = ?", (user_id,)
-                            ) as cursor:
+                            async with db.execute("SELECT is_admin FROM users WHERE id = ?", (user_id,)) as cursor:
                                 user_row = await cursor.fetchone()
                                 if user_row and user_row[0]:
                                     has_admin = True
@@ -1396,16 +1488,16 @@ class IPTrackingModel:
                                     continue
 
                             # 封停账户
-                            await db.execute(
-                                "UPDATE users SET is_disabled = 1 WHERE id = ?", (user_id,)
-                            )
+                            await db.execute("UPDATE users SET is_disabled = 1 WHERE id = ?", (user_id,))
 
-                            suspended_users.append({
-                                'user_id': user_id,
-                                'username': username,
-                                'ip': client_ip,
-                                'reason': f'IP滥用检测: 同IP {user_count} 个账户'
-                            })
+                            suspended_users.append(
+                                {
+                                    "user_id": user_id,
+                                    "username": username,
+                                    "ip": client_ip,
+                                    "reason": f"IP滥用检测: 同IP {user_count} 个账户",
+                                }
+                            )
                             logger.info(f"自动封停用户 {username} ({user_id}) (IP: {client_ip})")
 
                         except Exception as e:
@@ -1415,25 +1507,27 @@ class IPTrackingModel:
                 await db.commit()
 
                 return {
-                    'status': 'success',
-                    'suspended_count': len(suspended_users),
-                    'suspended_users': suspended_users,
-                    'abuse_ips_count': len(abuse_ips)
+                    "status": "success",
+                    "suspended_count": len(suspended_users),
+                    "suspended_users": suspended_users,
+                    "abuse_ips_count": len(abuse_ips),
                 }
 
         except Exception as e:
             logger.error(f"IP滥用检测失败: {e}")
-            return {'status': 'error', 'message': str(e), 'suspended_count': 0}
+            return {"status": "error", "message": str(e), "suspended_count": 0}
 
     async def get_suspicious_ips(self, days: int = 7, threshold: int = 3) -> list[dict[str, Any]]:
         """获取可疑IP列表"""
         try:
             from datetime import timedelta
+
             time_window = (datetime.now(UTC) - timedelta(days=days)).isoformat()
 
             async with self.db_manager.get_connection() as db:
                 db.row_factory = aiosqlite.Row
-                async with db.execute("""
+                async with db.execute(
+                    """
                     SELECT
                         client_ip,
                         COUNT(DISTINCT user_id) as user_count,
@@ -1445,7 +1539,9 @@ class IPTrackingModel:
                     GROUP BY client_ip
                     HAVING user_count >= ?
                     ORDER BY user_count DESC, activity_count DESC
-                """, (time_window, threshold)) as cursor:
+                """,
+                    (time_window, threshold),
+                ) as cursor:
                     rows = await cursor.fetchall()
                     return [dict(row) for row in rows]
         except Exception as e:
@@ -1460,23 +1556,27 @@ class IPTrackingModel:
         """
         try:
             import os
-            ip_abuse_enabled = os.getenv('IP_ABUSE_DETECTION_ENABLED', 'true')
-            ip_abuse_threshold = os.getenv('IP_ABUSE_ACCOUNTS_THRESHOLD', '3')
-            ip_abuse_days = os.getenv('IP_ABUSE_DAYS_WINDOW', '7')
+
+            ip_abuse_enabled = os.getenv("IP_ABUSE_DETECTION_ENABLED", "true")
+            ip_abuse_threshold = os.getenv("IP_ABUSE_ACCOUNTS_THRESHOLD", "3")
+            ip_abuse_days = os.getenv("IP_ABUSE_DAYS_WINDOW", "7")
 
             async with self.db_manager.get_connection() as db:
                 now = datetime.now(UTC).isoformat()
                 defaults = (
-                    ('ip_abuse_detection_enabled', ip_abuse_enabled, 'IP滥用检测开关'),
-                    ('ip_abuse_accounts_threshold', ip_abuse_threshold, 'IP滥用账户阈值'),
-                    ('ip_abuse_days_window', ip_abuse_days, 'IP滥用检测时间窗口(天)'),
+                    ("ip_abuse_detection_enabled", ip_abuse_enabled, "IP滥用检测开关"),
+                    ("ip_abuse_accounts_threshold", ip_abuse_threshold, "IP滥用账户阈值"),
+                    ("ip_abuse_days_window", ip_abuse_days, "IP滥用检测时间窗口(天)"),
                 )
 
                 for key, value, description in defaults:
-                    await db.execute("""
+                    await db.execute(
+                        """
                         INSERT OR IGNORE INTO system_settings (key, value, description, updated_at)
                         VALUES (?, ?, ?, ?)
-                    """, (key, value, description, now))
+                    """,
+                        (key, value, description, now),
+                    )
 
                 await db.commit()
                 logger.info(
@@ -1511,7 +1611,7 @@ class UserAgreementModel:
                     row = await cursor.fetchone()
                     if row:
                         agreement = dict(row)
-                        agreement['is_active'] = bool(agreement['is_active'])
+                        agreement["is_active"] = bool(agreement["is_active"])
                         return agreement
                     return None
         except Exception as e:
@@ -1523,13 +1623,16 @@ class UserAgreementModel:
         try:
             async with self.db_manager.get_connection() as db:
                 db.row_factory = aiosqlite.Row
-                async with db.execute("""
+                async with db.execute(
+                    """
                     SELECT * FROM user_agreements WHERE id = ?
-                """, (agreement_id,)) as cursor:
+                """,
+                    (agreement_id,),
+                ) as cursor:
                     row = await cursor.fetchone()
                     if row:
                         agreement = dict(row)
-                        agreement['is_active'] = bool(agreement['is_active'])
+                        agreement["is_active"] = bool(agreement["is_active"])
                         return agreement
                     return None
         except Exception as e:
@@ -1555,10 +1658,13 @@ class UserAgreementModel:
 
                 # 3. 插入新协议
                 now = datetime.now(UTC).isoformat()
-                cursor = await db.execute("""
+                cursor = await db.execute(
+                    """
                     INSERT INTO user_agreements (content, version, is_active, created_at, updated_at)
                     VALUES (?, ?, 1, ?, ?)
-                """, (content, new_version, now, now))
+                """,
+                    (content, new_version, now, now),
+                )
 
                 await db.commit()
                 logger.info(f"创建新用户协议成功,版本: {new_version}, ID: {cursor.lastrowid}")
@@ -1579,11 +1685,14 @@ class UserAgreementModel:
             # 第二步: 使用独立连接更新协议(避免死锁)
             async with self.db_manager.get_connection() as db:
                 now = datetime.now(UTC).isoformat()
-                await db.execute("""
+                await db.execute(
+                    """
                     UPDATE user_agreements
                     SET content = ?, updated_at = ?
                     WHERE id = ?
-                """, (content, now, active_agreement['id']))
+                """,
+                    (content, now, active_agreement["id"]),
+                )
 
                 await db.commit()
                 logger.info(f"更新用户协议成功,ID: {active_agreement['id']}")
@@ -1591,6 +1700,7 @@ class UserAgreementModel:
         except Exception as e:
             logger.error(f"更新用户协议失败: {e}")
             import traceback
+
             logger.error(f"错误堆栈: {traceback.format_exc()}")
             return False
 
@@ -1599,10 +1709,13 @@ class UserAgreementModel:
         try:
             async with self.db_manager.get_connection() as db:
                 # 检查是否已经接受过该版本
-                async with db.execute("""
+                async with db.execute(
+                    """
                     SELECT COUNT(*) FROM user_agreement_acceptance
                     WHERE user_id = ? AND agreement_id = ?
-                """, (user_id, agreement_id)) as cursor:
+                """,
+                    (user_id, agreement_id),
+                ) as cursor:
                     row = await cursor.fetchone()
                     if row and row[0] > 0:
                         # 已经接受过,不重复记录
@@ -1610,10 +1723,13 @@ class UserAgreementModel:
 
                 # 插入接受记录
                 now = datetime.now(UTC).isoformat()
-                await db.execute("""
+                await db.execute(
+                    """
                     INSERT INTO user_agreement_acceptance (user_id, agreement_id, accepted_at)
                     VALUES (?, ?, ?)
-                """, (user_id, agreement_id, now))
+                """,
+                    (user_id, agreement_id, now),
+                )
 
                 await db.commit()
                 logger.info(f"用户 {user_id} 接受协议 {agreement_id}")
@@ -1636,7 +1752,7 @@ class UserAgreementModel:
                     SELECT COUNT(*) FROM user_agreement_acceptance
                     WHERE user_id = ? AND agreement_id = ?
                     """,
-                    (user_id, active_agreement['id']),
+                    (user_id, active_agreement["id"]),
                 ) as cursor,
             ):
                 row = await cursor.fetchone()
@@ -1658,7 +1774,7 @@ class UserAgreementModel:
                     agreements = []
                     for row in rows:
                         agreement = dict(row)
-                        agreement['is_active'] = bool(agreement['is_active'])
+                        agreement["is_active"] = bool(agreement["is_active"])
                         agreements.append(agreement)
                     return agreements
         except Exception as e:
@@ -1675,10 +1791,12 @@ page_batch_model = PageBatchModel(db_manager)
 ip_tracking_model = IPTrackingModel(db_manager)
 user_agreement_model = UserAgreementModel(db_manager)
 
+
 async def init_database():
     """初始化数据库"""
     await db_manager.initialize()
     logger.info("数据库初始化完成")
+
 
 async def cleanup_database():
     """清理数据库连接"""

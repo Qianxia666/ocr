@@ -16,38 +16,46 @@ from core.public_errors import DEFAULT_TASK_ERROR_MESSAGE, public_task_error
 
 logger = logging.getLogger(__name__)
 
+
 class ErrorType(Enum):
     """閿欒绫诲瀷鏋氫妇"""
-    NETWORK_ERROR = "network_error"          # 缃戠粶閿欒
-    API_ERROR = "api_error"                  # API閿欒
-    SYSTEM_ERROR = "system_error"            # 绯荤粺閿欒
-    BUSINESS_ERROR = "business_error"        # 涓氬姟閿欒
-    TIMEOUT_ERROR = "timeout_error"          # 瓒呮椂閿欒
-    RESOURCE_ERROR = "resource_error"        # 璧勬簮閿欒
-    AUTHENTICATION_ERROR = "auth_error"      # 璁よ瘉閿欒
-    RATE_LIMIT_ERROR = "rate_limit_error"    # 闄愭祦閿欒
-    UNKNOWN_ERROR = "unknown_error"          # 鏈煡閿欒
+
+    NETWORK_ERROR = "network_error"  # 缃戠粶閿欒
+    API_ERROR = "api_error"  # API閿欒
+    SYSTEM_ERROR = "system_error"  # 绯荤粺閿欒
+    BUSINESS_ERROR = "business_error"  # 涓氬姟閿欒
+    TIMEOUT_ERROR = "timeout_error"  # 瓒呮椂閿欒
+    RESOURCE_ERROR = "resource_error"  # 璧勬簮閿欒
+    AUTHENTICATION_ERROR = "auth_error"  # 璁よ瘉閿欒
+    RATE_LIMIT_ERROR = "rate_limit_error"  # 闄愭祦閿欒
+    UNKNOWN_ERROR = "unknown_error"  # 鏈煡閿欒
+
 
 class ErrorSeverity(Enum):
     """閿欒涓ラ噸绋嬪害"""
-    LOW = "low"          # 浣庣骇閿欒锛屽彲浠ュ拷鐣ユ垨绠€鍗曢噸璇?
-    MEDIUM = "medium"    # 涓骇閿欒锛岄渶瑕佸鐞嗕絾涓嶅奖鍝嶆暣涓郴缁?
-    HIGH = "high"        # 楂樼骇閿欒锛岄渶瑕佺珛鍗冲鐞?
-    CRITICAL = "critical" # 涓ラ噸閿欒锛屽彲鑳藉鑷寸郴缁熶笉鍙敤
+
+    LOW = "low"  # 浣庣骇閿欒锛屽彲浠ュ拷鐣ユ垨绠€鍗曢噸璇?
+    MEDIUM = "medium"  # 涓骇閿欒锛岄渶瑕佸鐞嗕絾涓嶅奖鍝嶆暣涓郴缁?
+    HIGH = "high"  # 楂樼骇閿欒锛岄渶瑕佺珛鍗冲鐞?
+    CRITICAL = "critical"  # 涓ラ噸閿欒锛屽彲鑳藉鑷寸郴缁熶笉鍙敤
+
 
 class RecoveryStrategy(Enum):
     """鎭㈠绛栫暐"""
-    RETRY = "retry"                    # 閲嶈瘯
-    EXPONENTIAL_BACKOFF = "exp_backoff" # 鎸囨暟閫€閬块噸璇?
-    CIRCUIT_BREAKER = "circuit_breaker" # 鐔旀柇鍣?
-    FALLBACK = "fallback"              # 降级处理
-    ESCALATE = "escalate"              # 升级处理
-    IGNORE = "ignore"                  # 蹇界暐閿欒
-    ABORT = "abort"                    # 涓鎿嶄綔
+
+    RETRY = "retry"  # 閲嶈瘯
+    EXPONENTIAL_BACKOFF = "exp_backoff"  # 鎸囨暟閫€閬块噸璇?
+    CIRCUIT_BREAKER = "circuit_breaker"  # 鐔旀柇鍣?
+    FALLBACK = "fallback"  # 降级处理
+    ESCALATE = "escalate"  # 升级处理
+    IGNORE = "ignore"  # 蹇界暐閿欒
+    ABORT = "abort"  # 涓鎿嶄綔
+
 
 @dataclass
 class ErrorContext:
     """閿欒涓婁笅鏂?"""
+
     error_id: str
     error_type: ErrorType
     severity: ErrorSeverity
@@ -69,13 +77,13 @@ class ErrorContext:
     @property
     def error_traceback(self) -> str:
         """鑾峰彇閿欒鍫嗘爤"""
-        return traceback.format_exception(
-            type(self.exception), self.exception, self.exception.__traceback__
-        )
+        return traceback.format_exception(type(self.exception), self.exception, self.exception.__traceback__)
+
 
 @dataclass
 class RecoveryConfig:
     """鎭㈠閰嶇疆"""
+
     strategy: RecoveryStrategy
     max_retries: int = 3
     base_delay: float = 1.0
@@ -87,6 +95,7 @@ class RecoveryConfig:
     fallback_handler: Callable | None = None
     custom_handler: Callable | None = None
 
+
 class ErrorClassifier:
     """閿欒鍒嗙被鍣?"""
 
@@ -94,13 +103,13 @@ class ErrorClassifier:
         # 閿欒妯″紡鍖归厤瑙勫垯
         self._error_patterns = {
             ErrorType.NETWORK_ERROR: [
-                r'connection.*error',
-                r'timeout.*error',
-                r'dns.*error',
-                r'socket.*error',
-                r'network.*unreachable',
-                r'connection.*refused',
-                r'connection.*reset',
+                r"connection.*error",
+                r"timeout.*error",
+                r"dns.*error",
+                r"socket.*error",
+                r"network.*unreachable",
+                r"connection.*refused",
+                r"connection.*reset",
                 ConnectionResetError,
                 ConnectionError,
                 BrokenPipeError,
@@ -110,32 +119,32 @@ class ErrorClassifier:
                 asyncio.TimeoutError,
             ],
             ErrorType.API_ERROR: [
-                r'api.*error',
-                r'http.*error',
-                r'status.*code.*[45]\d\d',
+                r"api.*error",
+                r"http.*error",
+                r"status.*code.*[45]\d\d",
                 aiohttp.ClientResponseError,
                 aiohttp.ClientPayloadError,
             ],
             ErrorType.RATE_LIMIT_ERROR: [
-                r'rate.*limit',
-                r'too.*many.*requests',
-                r'quota.*exceeded',
-                r'throttl',
-                lambda e: hasattr(e, 'status') and e.status == 429,
+                r"rate.*limit",
+                r"too.*many.*requests",
+                r"quota.*exceeded",
+                r"throttl",
+                lambda e: hasattr(e, "status") and e.status == 429,
             ],
             ErrorType.AUTHENTICATION_ERROR: [
-                r'auth.*error',
-                r'unauthorized',
-                r'forbidden',
-                r'invalid.*token',
-                r'access.*denied',
-                lambda e: hasattr(e, 'status') and e.status in [401, 403],
+                r"auth.*error",
+                r"unauthorized",
+                r"forbidden",
+                r"invalid.*token",
+                r"access.*denied",
+                lambda e: hasattr(e, "status") and e.status in [401, 403],
             ],
             ErrorType.SYSTEM_ERROR: [
-                r'memory.*error',
-                r'disk.*space',
-                r'permission.*denied',
-                r'file.*not.*found',
+                r"memory.*error",
+                r"disk.*space",
+                r"permission.*denied",
+                r"file.*not.*found",
                 MemoryError,
                 OSError,
                 IOError,
@@ -143,24 +152,23 @@ class ErrorClassifier:
                 FileNotFoundError,
             ],
             ErrorType.BUSINESS_ERROR: [
-                r'file.*format.*error',
-                r'unsupported.*format',
-                r'invalid.*input',
-                r'content.*empty',
-                r'parsing.*error',
+                r"file.*format.*error",
+                r"unsupported.*format",
+                r"invalid.*input",
+                r"content.*empty",
+                r"parsing.*error",
                 ValueError,
                 TypeError,
             ],
             ErrorType.RESOURCE_ERROR: [
-                r'resource.*not.*available',
-                r'service.*unavailable',
-                r'temporary.*unavailable',
-                lambda e: hasattr(e, 'status') and e.status == 503,
-            ]
+                r"resource.*not.*available",
+                r"service.*unavailable",
+                r"temporary.*unavailable",
+                lambda e: hasattr(e, "status") and e.status == 503,
+            ],
         }
 
-    def classify_error(self, exception: Exception,
-                      operation: str | None = None) -> tuple[ErrorType, ErrorSeverity]:
+    def classify_error(self, exception: Exception, operation: str | None = None) -> tuple[ErrorType, ErrorSeverity]:
         """
         鍒嗙被閿欒
         :param exception: 异常对象
@@ -173,9 +181,8 @@ class ErrorClassifier:
         classified_type = ErrorType.UNKNOWN_ERROR
         for error_type, patterns in self._error_patterns.items():
             for pattern in patterns:
-                if (
-                    (isinstance(pattern, type) and isinstance(exception, pattern))
-                    or (isinstance(pattern, str) and re.search(pattern, error_message))
+                if (isinstance(pattern, type) and isinstance(exception, pattern)) or (
+                    isinstance(pattern, str) and re.search(pattern, error_message)
                 ):
                     classified_type = error_type
                     break
@@ -195,9 +202,7 @@ class ErrorClassifier:
 
         return classified_type, severity
 
-    def _determine_severity(self, error_type: ErrorType,
-                          exception: Exception,
-                          operation: str | None) -> ErrorSeverity:
+    def _determine_severity(self, error_type: ErrorType, exception: Exception, operation: str | None) -> ErrorSeverity:
         """纭畾閿欒涓ラ噸绋嬪害"""
         # 鍩轰簬閿欒绫诲瀷鐨勫熀纭€涓ラ噸绋嬪害
         base_severity_map = {
@@ -215,7 +220,7 @@ class ErrorClassifier:
         severity = base_severity_map.get(error_type, ErrorSeverity.MEDIUM)
 
         # 基于操作类型调整严重程度
-        if operation and operation in ['task_initialization', 'system_startup']:
+        if operation and operation in ["task_initialization", "system_startup"]:
             # 鎻愬崌绯荤粺鍏抽敭鎿嶄綔鐨勪弗閲嶇▼搴?
             if severity == ErrorSeverity.LOW:
                 severity = ErrorSeverity.MEDIUM
@@ -223,7 +228,7 @@ class ErrorClassifier:
                 severity = ErrorSeverity.HIGH
 
         # 鍩轰簬寮傚父灞炴€ц皟鏁翠弗閲嶇▼搴?
-        if hasattr(exception, 'status'):
+        if hasattr(exception, "status"):
             status_code = exception.status
             if status_code >= 500:
                 severity = ErrorSeverity.HIGH
@@ -231,6 +236,7 @@ class ErrorClassifier:
                 severity = ErrorSeverity.CRITICAL
 
         return severity
+
 
 class CircuitBreaker:
     """鐔旀柇鍣?"""
@@ -240,15 +246,15 @@ class CircuitBreaker:
         self.timeout = timeout
         self.failure_count = 0
         self.last_failure_time = 0
-        self.state = 'closed'  # closed, open, half_open
+        self.state = "closed"  # closed, open, half_open
 
     def can_execute(self) -> bool:
         """妫€鏌ユ槸鍚﹀彲浠ユ墽琛屾搷浣?"""
         current_time = time.time()
 
-        if self.state == 'open':
+        if self.state == "open":
             if current_time - self.last_failure_time > self.timeout:
-                self.state = 'half_open'
+                self.state = "half_open"
                 return True
             return False
 
@@ -257,7 +263,7 @@ class CircuitBreaker:
     def record_success(self):
         """记录成功"""
         self.failure_count = 0
-        self.state = 'closed'
+        self.state = "closed"
 
     def record_failure(self):
         """记录失败"""
@@ -265,7 +271,8 @@ class CircuitBreaker:
         self.last_failure_time = time.time()
 
         if self.failure_count >= self.threshold:
-            self.state = 'open'
+            self.state = "open"
+
 
 class ErrorHandler:
     """鏅鸿兘閿欒澶勭悊鍣?"""
@@ -282,12 +289,12 @@ class ErrorHandler:
 
         # 閿欒缁熻
         self._error_stats = {
-            'total_errors': 0,
-            'errors_by_type': {error_type.value: 0 for error_type in ErrorType},
-            'errors_by_severity': {severity.value: 0 for severity in ErrorSeverity},
-            'recovery_attempts': 0,
-            'successful_recoveries': 0,
-            'failed_recoveries': 0,
+            "total_errors": 0,
+            "errors_by_type": {error_type.value: 0 for error_type in ErrorType},
+            "errors_by_severity": {severity.value: 0 for severity in ErrorSeverity},
+            "recovery_attempts": 0,
+            "successful_recoveries": 0,
+            "failed_recoveries": 0,
         }
 
         # 鐔旀柇鍣ㄥ疄渚?
@@ -296,54 +303,31 @@ class ErrorHandler:
         # 榛樿鎭㈠閰嶇疆
         self._default_recovery_configs = {
             ErrorType.NETWORK_ERROR: RecoveryConfig(
-                strategy=RecoveryStrategy.EXPONENTIAL_BACKOFF,
-                max_retries=5,
-                base_delay=1.0,
-                max_delay=30.0
+                strategy=RecoveryStrategy.EXPONENTIAL_BACKOFF, max_retries=5, base_delay=1.0, max_delay=30.0
             ),
             ErrorType.API_ERROR: RecoveryConfig(
-                strategy=RecoveryStrategy.EXPONENTIAL_BACKOFF,
-                max_retries=3,
-                base_delay=2.0,
-                max_delay=60.0
+                strategy=RecoveryStrategy.EXPONENTIAL_BACKOFF, max_retries=3, base_delay=2.0, max_delay=60.0
             ),
             ErrorType.RATE_LIMIT_ERROR: RecoveryConfig(
                 strategy=RecoveryStrategy.EXPONENTIAL_BACKOFF,
                 max_retries=10,
                 base_delay=5.0,
                 max_delay=300.0,
-                backoff_multiplier=1.5
+                backoff_multiplier=1.5,
             ),
-            ErrorType.AUTHENTICATION_ERROR: RecoveryConfig(
-                strategy=RecoveryStrategy.ESCALATE,
-                max_retries=0
-            ),
+            ErrorType.AUTHENTICATION_ERROR: RecoveryConfig(strategy=RecoveryStrategy.ESCALATE, max_retries=0),
             ErrorType.SYSTEM_ERROR: RecoveryConfig(
                 strategy=RecoveryStrategy.CIRCUIT_BREAKER,
                 max_retries=2,
                 circuit_breaker_threshold=3,
-                circuit_breaker_timeout=120.0
+                circuit_breaker_timeout=120.0,
             ),
-            ErrorType.BUSINESS_ERROR: RecoveryConfig(
-                strategy=RecoveryStrategy.FALLBACK,
-                max_retries=1
-            ),
+            ErrorType.BUSINESS_ERROR: RecoveryConfig(strategy=RecoveryStrategy.FALLBACK, max_retries=1),
             ErrorType.RESOURCE_ERROR: RecoveryConfig(
-                strategy=RecoveryStrategy.EXPONENTIAL_BACKOFF,
-                max_retries=3,
-                base_delay=10.0,
-                max_delay=120.0
+                strategy=RecoveryStrategy.EXPONENTIAL_BACKOFF, max_retries=3, base_delay=10.0, max_delay=120.0
             ),
-            ErrorType.TIMEOUT_ERROR: RecoveryConfig(
-                strategy=RecoveryStrategy.RETRY,
-                max_retries=2,
-                base_delay=5.0
-            ),
-            ErrorType.UNKNOWN_ERROR: RecoveryConfig(
-                strategy=RecoveryStrategy.RETRY,
-                max_retries=2,
-                base_delay=1.0
-            )
+            ErrorType.TIMEOUT_ERROR: RecoveryConfig(strategy=RecoveryStrategy.RETRY, max_retries=2, base_delay=5.0),
+            ErrorType.UNKNOWN_ERROR: RecoveryConfig(strategy=RecoveryStrategy.RETRY, max_retries=2, base_delay=1.0),
         }
 
         logger.info("错误处理器初始化完成")
@@ -354,13 +338,15 @@ class ErrorHandler:
         # 杩欓噷鍙互娣诲姞寮傛鍒濆鍖栭€昏緫
         logger.info("错误处理器异步组件初始化完成")
 
-    async def handle_error(self,
-                          exception: Exception,
-                          task_id: str | None = None,
-                          page_number: int | None = None,
-                          operation: str | None = None,
-                          custom_config: RecoveryConfig | None = None,
-                          metadata: dict[str, Any] | None = None) -> ErrorContext:
+    async def handle_error(
+        self,
+        exception: Exception,
+        task_id: str | None = None,
+        page_number: int | None = None,
+        operation: str | None = None,
+        custom_config: RecoveryConfig | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> ErrorContext:
         """
         澶勭悊閿欒
         :param exception: 异常对象
@@ -383,7 +369,7 @@ class ErrorHandler:
             task_id=task_id,
             page_number=page_number,
             operation=operation,
-            metadata=metadata or {}
+            metadata=metadata or {},
         )
 
         # 鏇存柊缁熻
@@ -407,12 +393,10 @@ class ErrorHandler:
 
         return error_context
 
-    async def _execute_recovery_strategy(self,
-                                       error_context: ErrorContext,
-                                       config: RecoveryConfig):
+    async def _execute_recovery_strategy(self, error_context: ErrorContext, config: RecoveryConfig):
         """鎵ц鎭㈠绛栫暐"""
         try:
-            self._error_stats['recovery_attempts'] += 1
+            self._error_stats["recovery_attempts"] += 1
 
             if config.strategy == RecoveryStrategy.RETRY:
                 await self._handle_retry(error_context, config)
@@ -435,7 +419,7 @@ class ErrorHandler:
 
         except Exception as e:
             logger.error(f"执行恢复策略失败: {e}")
-            self._error_stats['failed_recoveries'] += 1
+            self._error_stats["failed_recoveries"] += 1
 
     async def _handle_retry(self, error_context: ErrorContext, config: RecoveryConfig):
         """澶勭悊绠€鍗曢噸璇?"""
@@ -454,7 +438,7 @@ class ErrorHandler:
                 await asyncio.sleep(delay)
 
             logger.info("retrying error %s attempt %s", error_context.error_id, error_context.retry_count)
-            self._error_stats['successful_recoveries'] += 1
+            self._error_stats["successful_recoveries"] += 1
         else:
             error_context.should_retry = False
             await self._handle_max_retries_exceeded(error_context)
@@ -486,7 +470,7 @@ class ErrorHandler:
                 error_context.retry_count,
                 delay,
             )
-            self._error_stats['successful_recoveries'] += 1
+            self._error_stats["successful_recoveries"] += 1
         else:
             error_context.should_retry = False
             await self._handle_max_retries_exceeded(error_context)
@@ -494,109 +478,104 @@ class ErrorHandler:
     async def _handle_fallback(self, error_context: ErrorContext, config: RecoveryConfig):
         """处理降级策略"""
         fallback_message = {
-            'type': 'fallback_activated',
-            'error_id': error_context.error_id,
-            'task_id': error_context.task_id,
-            'page_number': error_context.page_number,
-            'operation': error_context.operation,
-            'message': '启用降级处理模式',
-            'timestamp': datetime.now(UTC).isoformat()
+            "type": "fallback_activated",
+            "error_id": error_context.error_id,
+            "task_id": error_context.task_id,
+            "page_number": error_context.page_number,
+            "operation": error_context.operation,
+            "message": "启用降级处理模式",
+            "timestamp": datetime.now(UTC).isoformat(),
         }
 
         if self.websocket_manager and error_context.task_id:
-            await self.websocket_manager.send_to_task_subscribers(
-                error_context.task_id, fallback_message
-            )
+            await self.websocket_manager.send_to_task_subscribers(error_context.task_id, fallback_message)
 
         # 鎵ц闄嶇骇澶勭悊鍣?
         if config.fallback_handler:
             try:
                 await config.fallback_handler(error_context)
-                self._error_stats['successful_recoveries'] += 1
+                self._error_stats["successful_recoveries"] += 1
             except Exception as e:
                 logger.error(f"降级处理失败: {e}")
-                self._error_stats['failed_recoveries'] += 1
+                self._error_stats["failed_recoveries"] += 1
 
         logger.info(f"执行降级处理: {error_context.error_id}")
 
     async def _handle_escalation(self, error_context: ErrorContext, config: RecoveryConfig):
         """处理升级策略"""
         # S-12：升级通知同样不得携带原始异常文本
-        public_error = public_task_error(
-            'failed',
-            error_context.error_message,
-            logger,
-            task_id=error_context.task_id,
-            route="ws_error_escalation",
-        ) or DEFAULT_TASK_ERROR_MESSAGE
+        public_error = (
+            public_task_error(
+                "failed",
+                error_context.error_message,
+                logger,
+                task_id=error_context.task_id,
+                route="ws_error_escalation",
+            )
+            or DEFAULT_TASK_ERROR_MESSAGE
+        )
 
         escalation_message = {
-            'type': 'error_escalation',
-            'error_id': error_context.error_id,
-            'task_id': error_context.task_id,
-            'page_number': error_context.page_number,
-            'operation': error_context.operation,
-            'error_type': error_context.error_type.value,
-            'severity': error_context.severity.value,
-            'error_message': public_error,
-            'message': 'error requires escalation',
-            'timestamp': datetime.now(UTC).isoformat()
+            "type": "error_escalation",
+            "error_id": error_context.error_id,
+            "task_id": error_context.task_id,
+            "page_number": error_context.page_number,
+            "operation": error_context.operation,
+            "error_type": error_context.error_type.value,
+            "severity": error_context.severity.value,
+            "error_message": public_error,
+            "message": "error requires escalation",
+            "timestamp": datetime.now(UTC).isoformat(),
         }
 
         if self.websocket_manager and error_context.task_id:
-            await self.websocket_manager.send_to_task_subscribers(
-                error_context.task_id, escalation_message
-            )
+            await self.websocket_manager.send_to_task_subscribers(error_context.task_id, escalation_message)
 
         logger.critical(f"错误升级处理: {error_context.error_id} - {error_context.error_message}")
 
     async def _handle_ignore(self, error_context: ErrorContext, config: RecoveryConfig):
         """处理忽略策略"""
         logger.info(f"忽略错误: {error_context.error_id}")
-        self._error_stats['successful_recoveries'] += 1
+        self._error_stats["successful_recoveries"] += 1
 
     async def _handle_abort(self, error_context: ErrorContext, config: RecoveryConfig):
         """澶勭悊涓绛栫暐"""
         abort_message = {
-            'type': 'operation_aborted',
-            'error_id': error_context.error_id,
-            'task_id': error_context.task_id,
-            'page_number': error_context.page_number,
-            'operation': error_context.operation,
-            'error_type': error_context.error_type.value,
-            'message': 'operation aborted',
-            'timestamp': datetime.now(UTC).isoformat()
+            "type": "operation_aborted",
+            "error_id": error_context.error_id,
+            "task_id": error_context.task_id,
+            "page_number": error_context.page_number,
+            "operation": error_context.operation,
+            "error_type": error_context.error_type.value,
+            "message": "operation aborted",
+            "timestamp": datetime.now(UTC).isoformat(),
         }
 
         if self.websocket_manager and error_context.task_id:
-            await self.websocket_manager.send_to_task_subscribers(
-                error_context.task_id, abort_message
-            )
+            await self.websocket_manager.send_to_task_subscribers(error_context.task_id, abort_message)
 
         logger.error(f"中止操作: {error_context.error_id}")
-        self._error_stats['failed_recoveries'] += 1
+        self._error_stats["failed_recoveries"] += 1
 
     async def _handle_max_retries_exceeded(self, error_context: ErrorContext):
         """处理重试次数超限"""
         error_context.should_retry = False
         max_retries_message = {
-            'type': 'max_retries_exceeded',
-            'error_id': error_context.error_id,
-            'task_id': error_context.task_id,
-            'page_number': error_context.page_number,
-            'operation': error_context.operation,
-            'retry_count': error_context.retry_count,
-            'message': '重试次数已达上限',
-            'timestamp': datetime.now(UTC).isoformat()
+            "type": "max_retries_exceeded",
+            "error_id": error_context.error_id,
+            "task_id": error_context.task_id,
+            "page_number": error_context.page_number,
+            "operation": error_context.operation,
+            "retry_count": error_context.retry_count,
+            "message": "重试次数已达上限",
+            "timestamp": datetime.now(UTC).isoformat(),
         }
 
         if self.websocket_manager and error_context.task_id:
-            await self.websocket_manager.send_to_task_subscribers(
-                error_context.task_id, max_retries_message
-            )
+            await self.websocket_manager.send_to_task_subscribers(error_context.task_id, max_retries_message)
 
         logger.error(f"重试次数已达上限: {error_context.error_id}")
-        self._error_stats['failed_recoveries'] += 1
+        self._error_stats["failed_recoveries"] += 1
 
     async def _log_error(self, error_context: ErrorContext):
         """璁板綍閿欒鏃ュ織"""
@@ -623,30 +602,31 @@ class ErrorHandler:
         """鍙戦€侀敊璇€氱煡"""
         try:
             # S-12：原始 str(exc) 与 metadata 只进服务端日志，前端只拿固定文案
-            public_error = public_task_error(
-                'failed',
-                error_context.error_message,
-                logger,
-                task_id=error_context.task_id,
-                route="ws_error_occurred",
-            ) or DEFAULT_TASK_ERROR_MESSAGE
+            public_error = (
+                public_task_error(
+                    "failed",
+                    error_context.error_message,
+                    logger,
+                    task_id=error_context.task_id,
+                    route="ws_error_occurred",
+                )
+                or DEFAULT_TASK_ERROR_MESSAGE
+            )
 
             error_message = {
-                'type': 'error_occurred',
-                'error_id': error_context.error_id,
-                'task_id': error_context.task_id,
-                'page_number': error_context.page_number,
-                'operation': error_context.operation,
-                'error_type': error_context.error_type.value,
-                'severity': error_context.severity.value,
-                'error_message': public_error,
-                'timestamp': error_context.timestamp.isoformat(),
+                "type": "error_occurred",
+                "error_id": error_context.error_id,
+                "task_id": error_context.task_id,
+                "page_number": error_context.page_number,
+                "operation": error_context.operation,
+                "error_type": error_context.error_type.value,
+                "severity": error_context.severity.value,
+                "error_message": public_error,
+                "timestamp": error_context.timestamp.isoformat(),
             }
 
             if self.websocket_manager and error_context.task_id:
-                await self.websocket_manager.send_to_task_subscribers(
-                    error_context.task_id, error_message
-                )
+                await self.websocket_manager.send_to_task_subscribers(error_context.task_id, error_message)
 
         except Exception as e:
             logger.error(f"发送错误通知失败: {e}")
@@ -655,22 +635,20 @@ class ErrorHandler:
         """鍙戦€侀噸璇曢€氱煡"""
         try:
             retry_message = {
-                'type': 'error_retry',
-                'error_id': error_context.error_id,
-                'task_id': error_context.task_id,
-                'page_number': error_context.page_number,
-                'operation': error_context.operation,
-                'retry_count': error_context.retry_count,
-                'max_retries': error_context.max_retries,
-                'delay_seconds': delay,
-                'message': f'retry attempt {error_context.retry_count}',
-                'timestamp': datetime.now(UTC).isoformat()
+                "type": "error_retry",
+                "error_id": error_context.error_id,
+                "task_id": error_context.task_id,
+                "page_number": error_context.page_number,
+                "operation": error_context.operation,
+                "retry_count": error_context.retry_count,
+                "max_retries": error_context.max_retries,
+                "delay_seconds": delay,
+                "message": f"retry attempt {error_context.retry_count}",
+                "timestamp": datetime.now(UTC).isoformat(),
             }
 
             if self.websocket_manager and error_context.task_id:
-                await self.websocket_manager.send_to_task_subscribers(
-                    error_context.task_id, retry_message
-                )
+                await self.websocket_manager.send_to_task_subscribers(error_context.task_id, retry_message)
 
         except Exception as e:
             logger.error(f"发送重试通知失败: {e}")
@@ -679,51 +657,49 @@ class ErrorHandler:
         """鍙戦€佺啍鏂櫒閫氱煡"""
         try:
             cb_message = {
-                'type': 'circuit_breaker_state',
-                'error_id': error_context.error_id,
-                'task_id': error_context.task_id,
-                'operation': error_context.operation,
-                'state': state,
-                'message': f'熔断器状态: {state}',
-                'timestamp': datetime.now(UTC).isoformat()
+                "type": "circuit_breaker_state",
+                "error_id": error_context.error_id,
+                "task_id": error_context.task_id,
+                "operation": error_context.operation,
+                "state": state,
+                "message": f"熔断器状态: {state}",
+                "timestamp": datetime.now(UTC).isoformat(),
             }
 
             if self.websocket_manager and error_context.task_id:
-                await self.websocket_manager.send_to_task_subscribers(
-                    error_context.task_id, cb_message
-                )
+                await self.websocket_manager.send_to_task_subscribers(error_context.task_id, cb_message)
 
         except Exception as e:
             logger.error(f"发送熔断器通知失败: {e}")
 
     def _update_error_stats(self, error_type: ErrorType, severity: ErrorSeverity):
         """鏇存柊閿欒缁熻"""
-        self._error_stats['total_errors'] += 1
-        self._error_stats['errors_by_type'][error_type.value] += 1
-        self._error_stats['errors_by_severity'][severity.value] += 1
+        self._error_stats["total_errors"] += 1
+        self._error_stats["errors_by_type"][error_type.value] += 1
+        self._error_stats["errors_by_severity"][severity.value] += 1
 
     def get_error_stats(self) -> dict[str, Any]:
         """鑾峰彇閿欒缁熻淇℃伅"""
         return {
-            'error_statistics': dict(self._error_stats),
-            'circuit_breakers': {
+            "error_statistics": dict(self._error_stats),
+            "circuit_breakers": {
                 key: {
-                    'state': breaker.state,
-                    'failure_count': breaker.failure_count,
-                    'threshold': breaker.threshold,
-                    'last_failure_time': breaker.last_failure_time
+                    "state": breaker.state,
+                    "failure_count": breaker.failure_count,
+                    "threshold": breaker.threshold,
+                    "last_failure_time": breaker.last_failure_time,
                 }
                 for key, breaker in self._circuit_breakers.items()
             },
-            'recovery_configs': {
+            "recovery_configs": {
                 error_type.value: {
-                    'strategy': config.strategy.value,
-                    'max_retries': config.max_retries,
-                    'base_delay': config.base_delay,
-                    'max_delay': config.max_delay
+                    "strategy": config.strategy.value,
+                    "max_retries": config.max_retries,
+                    "base_delay": config.base_delay,
+                    "max_delay": config.max_delay,
                 }
                 for error_type, config in self._default_recovery_configs.items()
-            }
+            },
         }
 
     def get_statistics(self) -> dict[str, Any]:
@@ -739,11 +715,13 @@ class ErrorHandler:
         """閲嶇疆鐔旀柇鍣?"""
         if operation in self._circuit_breakers:
             self._circuit_breakers[operation].failure_count = 0
-            self._circuit_breakers[operation].state = 'closed'
+            self._circuit_breakers[operation].state = "closed"
             logger.info(f"重置熔断器: {operation}")
+
 
 # 鍏ㄥ眬閿欒澶勭悊鍣ㄥ疄渚?
 error_handler: ErrorHandler | None = None
+
 
 async def init_error_handler(websocket_manager=None, timeout_manager=None):
     """鍒濆鍖栧叏灞€閿欒澶勭悊鍣?"""
@@ -751,6 +729,7 @@ async def init_error_handler(websocket_manager=None, timeout_manager=None):
     if error_handler is None:
         error_handler = ErrorHandler(websocket_manager, timeout_manager)
         logger.info("全局错误处理器初始化完成")
+
 
 async def shutdown_error_handler():
     """鍏抽棴鍏ㄥ眬閿欒澶勭悊鍣?"""

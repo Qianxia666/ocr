@@ -23,9 +23,7 @@ class RuntimeConfig:
         self.api_timeout = self._env_int("API_TIMEOUT", 300, minimum=1)
         self.api_request_timeout = self._env_int("API_REQUEST_TIMEOUT", 300, minimum=1)
         self.frontend_poll_timeout = self._env_int("FRONTEND_POLL_TIMEOUT", 300, minimum=1)
-        self.image_compression_ratio = self._env_float(
-            "IMAGE_COMPRESSION_RATIO", 0.2, minimum=0.1, maximum=1.0
-        )
+        self.image_compression_ratio = self._env_float("IMAGE_COMPRESSION_RATIO", 0.2, minimum=0.1, maximum=1.0)
 
     @staticmethod
     def _env_int(name: str, default: int, *, minimum: int = 1) -> int:
@@ -40,18 +38,14 @@ class RuntimeConfig:
         return value
 
     @staticmethod
-    def _env_float(
-        name: str, default: float, *, minimum: float, maximum: float
-    ) -> float:
+    def _env_float(name: str, default: float, *, minimum: float, maximum: float) -> float:
         try:
             value = float(os.getenv(name, str(default)))
         except (TypeError, ValueError):
             logger.warning("Invalid %s; using default %s", name, default)
             return default
         if value < minimum or value > maximum:
-            logger.warning(
-                "Invalid %s=%s; clamping to [%s, %s]", name, value, minimum, maximum
-            )
+            logger.warning("Invalid %s=%s; clamping to [%s, %s]", name, value, minimum, maximum)
             return max(minimum, min(maximum, value))
         return value
 
@@ -209,8 +203,7 @@ class ApiRuntimeConfig:
 
     def get_sources(self) -> dict[str, str]:
         return {
-            key: ("runtime" if key in self.runtime_config else "env")
-            for key in ("api_base_url", "api_key", "model")
+            key: ("runtime" if key in self.runtime_config else "env") for key in ("api_base_url", "api_key", "model")
         }
 
 

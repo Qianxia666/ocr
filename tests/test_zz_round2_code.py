@@ -3,6 +3,7 @@
 一个缺陷一条用例，命名前缀 P0/P1 与 findings/P4_code.md「第二轮复审」章节对齐。
 每条用例都要求「失败即说明原缺陷回归」。
 """
+
 import logging
 
 SECRET_API_KEY = "sk-round2-CODE-leak-1a2b3c"

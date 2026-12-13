@@ -42,16 +42,16 @@ class AuthManager:
 
         # 生成新的session token
         new_session_token = self.generate_session_token()
-        await self.user_model.update_session_token(user['id'], new_session_token)
+        await self.user_model.update_session_token(user["id"], new_session_token)
 
         # 设置Cookie
         response.set_cookie(
             key=self.session_cookie_name,
             value=new_session_token,
-            path='/',
+            path="/",
             max_age=SESSION_TTL_DAYS * 24 * 60 * 60,  # 与 session_expires_at 一致
             httponly=True,
-            samesite='lax',
+            samesite="lax",
             secure=_secure_session_cookie(),
         )
 
@@ -99,16 +99,12 @@ class AuthManager:
                 try:
                     user = await self.user_model.get_user_by_session(session_token)
                     if user:
-                        await self.user_model.update_session_token(user['id'], None)
+                        await self.user_model.update_session_token(user["id"], None)
                 except Exception as e:
                     logger.error(f"清除数据库 session 失败: {e}")
 
         # 删除 cookie - 必须匹配设置时的参数
-        response.delete_cookie(
-            key=self.session_cookie_name,
-            path='/',
-            samesite='lax'
-        )
+        response.delete_cookie(key=self.session_cookie_name, path="/", samesite="lax")
         logger.info("用户已登出")
 
     async def get_current_user(self, request: Request) -> dict[str, Any] | None:
@@ -132,7 +128,7 @@ class AuthManager:
     async def require_admin(self, request: Request) -> dict[str, Any]:
         """要求管理员权限,否则抛出异常"""
         user = await self.require_user(request)
-        if not user.get('is_admin'):
+        if not user.get("is_admin"):
             raise HTTPException(status_code=403, detail="需要管理员权限")
         return user
 
@@ -174,7 +170,7 @@ class AuthManager:
         if not quota:
             return False, "无法获取用户配额信息"
 
-        if quota['remaining_pages'] < required_pages:
+        if quota["remaining_pages"] < required_pages:
             return False, f"配额不足,需要{required_pages}页,剩余{quota['remaining_pages']}页"
 
         return True, "配额充足"

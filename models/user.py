@@ -41,11 +41,7 @@ def _parse_expiry_utc(value: Any) -> datetime | None:
     """
     if value is None or (isinstance(value, str) and not value.strip()):
         return None
-    expires_at = (
-        value
-        if isinstance(value, datetime)
-        else datetime.fromisoformat(str(value).strip().replace(" ", "T"))
-    )
+    expires_at = value if isinstance(value, datetime) else datetime.fromisoformat(str(value).strip().replace(" ", "T"))
     if expires_at.tzinfo is None:
         expires_at = expires_at.replace(tzinfo=UTC)
     return expires_at
@@ -88,12 +84,9 @@ class UserModel:
             logger.error(f"密码验证失败: {e}")
             return False
 
-    async def create_user(self,
-                         username: str,
-                         password: str,
-                         is_admin: bool = False,
-                         total_pages: int = 0,
-                         auto_first_admin: bool = False) -> str | None:
+    async def create_user(
+        self, username: str, password: str, is_admin: bool = False, total_pages: int = 0, auto_first_admin: bool = False
+    ) -> str | None:
         """创建新用户，返回用户ID"""
         try:
             user_id = str(uuid.uuid4())
@@ -113,23 +106,26 @@ class UserModel:
                     effective_is_admin = bool(row and row[0] == 0)
                     effective_total_pages = 1000000 if effective_is_admin else 0
 
-                await db.execute("""
+                await db.execute(
+                    """
                     INSERT INTO users (
                         id, username, password_hash, is_admin, total_pages, used_pages,
                         created_at, last_login, session_token, session_expires_at
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, (
-                    user_id,
-                    username,
-                    password_hash,
-                    1 if effective_is_admin else 0,
-                    effective_total_pages,
-                    0,
-                    datetime.now(UTC).isoformat(),
-                    datetime.now(UTC).isoformat(),
-                    session_token_hash,
-                    session_expires_at
-                ))
+                """,
+                    (
+                        user_id,
+                        username,
+                        password_hash,
+                        1 if effective_is_admin else 0,
+                        effective_total_pages,
+                        0,
+                        datetime.now(UTC).isoformat(),
+                        datetime.now(UTC).isoformat(),
+                        session_token_hash,
+                        session_expires_at,
+                    ),
+                )
                 await db.commit()
                 logger.info(f"用户 {username} ({user_id[:8]}...) 创建成功 (管理员: {effective_is_admin})")
                 return user_id
@@ -145,13 +141,13 @@ class UserModel:
                 return None
 
             # 检查用户是否被禁用
-            if user.get('is_disabled', False):
+            if user.get("is_disabled", False):
                 logger.warning(f"用户 {username} 已被禁用，拒绝登录")
                 return None
 
-            if await asyncio.to_thread(self.verify_password, password, user['password_hash']):
+            if await asyncio.to_thread(self.verify_password, password, user["password_hash"]):
                 # 更新最后登录时间
-                await self.update_last_login(user['id'])
+                await self.update_last_login(user["id"])
                 return user
             return None
         except Exception as e:
@@ -163,15 +159,18 @@ class UserModel:
         try:
             async with self.db_manager.get_connection() as db:
                 db.row_factory = aiosqlite.Row
-                async with db.execute("""
+                async with db.execute(
+                    """
                     SELECT * FROM users WHERE id = ?
-                """, (user_id,)) as cursor:
+                """,
+                    (user_id,),
+                ) as cursor:
                     row = await cursor.fetchone()
                     if row:
                         user = dict(row)
                         # 转换布尔值
-                        user['is_admin'] = bool(user['is_admin'])
-                        user['is_disabled'] = bool(user.get('is_disabled', 0))
+                        user["is_admin"] = bool(user["is_admin"])
+                        user["is_disabled"] = bool(user.get("is_disabled", 0))
                         return user
                     return None
         except Exception as e:
@@ -191,50 +190,61 @@ class UserModel:
         try:
             async with self.db_manager.get_connection() as db:
                 db.row_factory = aiosqlite.Row
-                async with db.execute("""
+                async with db.execute(
+                    """
                     SELECT * FROM users WHERE session_token = ?
-                """, (token_hash,)) as cursor:
+                """,
+                    (token_hash,),
+                ) as cursor:
                     row = await cursor.fetchone()
 
                 legacy_upgraded = False
                 if row is None:
                     # 兼容历史明文 token（仅此一处允许明文比对，命中后立即转哈希）
-                    async with db.execute("""
+                    async with db.execute(
+                        """
                         SELECT * FROM users WHERE session_token = ?
-                    """, (session_token,)) as cursor:
+                    """,
+                        (session_token,),
+                    ) as cursor:
                         row = await cursor.fetchone()
                     if row is not None:
                         legacy_upgraded = True
-                        await db.execute("""
+                        await db.execute(
+                            """
                             UPDATE users
                             SET session_token = ?,
                                 session_expires_at = COALESCE(session_expires_at, ?)
                             WHERE id = ?
-                        """, (token_hash, _session_expiry_iso(), row['id']))
+                        """,
+                            (token_hash, _session_expiry_iso(), row["id"]),
+                        )
                         await db.commit()
                         logger.warning(
-                            "检测到遗留明文 session token，已自动升级为哈希存储 (user=%s...)",
-                            str(row['id'])[:8]
+                            "检测到遗留明文 session token，已自动升级为哈希存储 (user=%s...)", str(row["id"])[:8]
                         )
 
                 if row is None:
                     return None
 
                 user = dict(row)
-                user['is_admin'] = bool(user['is_admin'])
-                user['is_disabled'] = bool(user.get('is_disabled', 0))
+                user["is_admin"] = bool(user["is_admin"])
+                user["is_disabled"] = bool(user.get("is_disabled", 0))
                 if legacy_upgraded:
-                    user['session_token'] = token_hash
-                    user['session_expires_at'] = user.get('session_expires_at') or _session_expiry_iso()
+                    user["session_token"] = token_hash
+                    user["session_expires_at"] = user.get("session_expires_at") or _session_expiry_iso()
 
                 # 过期会话：清空该行 token/过期时间并视为未登录
-                if _session_is_expired(user.get('session_expires_at')):
-                    await db.execute("""
+                if _session_is_expired(user.get("session_expires_at")):
+                    await db.execute(
+                        """
                         UPDATE users SET session_token = NULL, session_expires_at = NULL
                         WHERE id = ?
-                    """, (user['id'],))
+                    """,
+                        (user["id"],),
+                    )
                     await db.commit()
-                    logger.warning("用户 %s... 的 session 已过期，已失效该会话", str(user['id'])[:8])
+                    logger.warning("用户 %s... 的 session 已过期，已失效该会话", str(user["id"])[:8])
                     return None
 
                 return user
@@ -247,14 +257,17 @@ class UserModel:
         try:
             async with self.db_manager.get_connection() as db:
                 db.row_factory = aiosqlite.Row
-                async with db.execute("""
+                async with db.execute(
+                    """
                     SELECT * FROM users WHERE username = ?
-                """, (username,)) as cursor:
+                """,
+                    (username,),
+                ) as cursor:
                     row = await cursor.fetchone()
                     if row:
                         user = dict(row)
-                        user['is_admin'] = bool(user['is_admin'])
-                        user['is_disabled'] = bool(user.get('is_disabled', 0))
+                        user["is_admin"] = bool(user["is_admin"])
+                        user["is_disabled"] = bool(user.get("is_disabled", 0))
                         return user
                     return None
         except Exception as e:
@@ -265,36 +278,40 @@ class UserModel:
         """更新最后登录时间"""
         try:
             async with self.db_manager.get_connection() as db:
-                await db.execute("""
+                await db.execute(
+                    """
                     UPDATE users SET last_login = ? WHERE id = ?
-                """, (datetime.now(UTC).isoformat(), user_id))
+                """,
+                    (datetime.now(UTC).isoformat(), user_id),
+                )
                 await db.commit()
                 return True
         except Exception as e:
             logger.error(f"更新登录时间失败 {user_id}: {e}")
             return False
 
-    async def update_session_token(self,
-                                   user_id: str,
-                                   session_token: str | None,
-                                   expires_in_days: int = SESSION_TTL_DAYS) -> bool:
+    async def update_session_token(
+        self, user_id: str, session_token: str | None, expires_in_days: int = SESSION_TTL_DAYS
+    ) -> bool:
         """写入/清除用户的Session Token（入参为明文，入库自动转哈希；None 表示清除）"""
         try:
             async with self.db_manager.get_connection() as db:
                 if session_token is None:
-                    await db.execute("""
+                    await db.execute(
+                        """
                         UPDATE users SET session_token = NULL, session_expires_at = NULL
                         WHERE id = ?
-                    """, (user_id,))
+                    """,
+                        (user_id,),
+                    )
                 else:
-                    await db.execute("""
+                    await db.execute(
+                        """
                         UPDATE users SET session_token = ?, session_expires_at = ?
                         WHERE id = ?
-                    """, (
-                        hash_session_token(session_token),
-                        _session_expiry_iso(expires_in_days),
-                        user_id
-                    ))
+                    """,
+                        (hash_session_token(session_token), _session_expiry_iso(expires_in_days), user_id),
+                    )
                 await db.commit()
                 return True
         except Exception as e:
@@ -307,9 +324,12 @@ class UserModel:
             return False
         try:
             async with self.db_manager.get_connection() as db:
-                cursor = await db.execute("""
+                cursor = await db.execute(
+                    """
                     UPDATE users SET total_pages = total_pages + ? WHERE id = ?
-                """, (pages, user_id))
+                """,
+                    (pages, user_id),
+                )
                 await db.commit()
                 if cursor.rowcount != 1:
                     return False
@@ -331,9 +351,7 @@ class UserModel:
         扣减导致 used_pages > total_pages」的超额窗口，也不需要应用层加锁。
         """
         if not isinstance(pages, int) or isinstance(pages, bool) or pages <= 0:
-            logger.warning(
-                "配额预占参数非法 user_id=%s pages=%r reason=invalid_pages", user_id, pages
-            )
+            logger.warning("配额预占参数非法 user_id=%s pages=%r reason=invalid_pages", user_id, pages)
             return False
         try:
             async with self.db_manager.get_connection() as db:
@@ -370,11 +388,14 @@ class UserModel:
             return False
         try:
             async with self.db_manager.get_connection() as db:
-                cursor = await db.execute("""
+                cursor = await db.execute(
+                    """
                     UPDATE users
                     SET used_pages = used_pages + ?
                     WHERE id = ? AND used_pages + ? <= total_pages
-                """, (pages, user_id, pages))
+                """,
+                    (pages, user_id, pages),
+                )
                 await db.commit()
                 if cursor.rowcount != 1:
                     logger.warning(f"用户 {user_id} 配额不足或不存在")
@@ -385,7 +406,6 @@ class UserModel:
             logger.error(f"扣除页数失败 {user_id}: {e}")
             return False
 
-
     async def refund_pages(self, user_id: str, pages: int) -> bool:
         """返还用户已扣除的页数"""
         if not isinstance(pages, int) or isinstance(pages, bool):
@@ -394,14 +414,17 @@ class UserModel:
             return True
         try:
             async with self.db_manager.get_connection() as db:
-                cursor = await db.execute("""
+                cursor = await db.execute(
+                    """
                     UPDATE users
                     SET used_pages = CASE
                         WHEN used_pages >= ? THEN used_pages - ?
                         ELSE 0
                     END
                     WHERE id = ?
-                """, (pages, pages, user_id))
+                """,
+                    (pages, pages, user_id),
+                )
                 await db.commit()
                 if cursor.rowcount != 1:
                     return False
@@ -427,9 +450,9 @@ class UserModel:
                 if row:
                     total_pages, used_pages = row
                     return {
-                        'total_pages': total_pages,
-                        'used_pages': used_pages,
-                        'remaining_pages': total_pages - used_pages
+                        "total_pages": total_pages,
+                        "used_pages": used_pages,
+                        "remaining_pages": total_pages - used_pages,
                     }
                 return None
         except Exception as e:
@@ -442,11 +465,14 @@ class UserModel:
             return False
         try:
             async with self.db_manager.get_connection() as db:
-                cursor = await db.execute("""
+                cursor = await db.execute(
+                    """
                     UPDATE users
                     SET total_pages = ?
                     WHERE id = ? AND used_pages <= ?
-                """, (total_pages, user_id, total_pages))
+                """,
+                    (total_pages, user_id, total_pages),
+                )
                 await db.commit()
                 if cursor.rowcount != 1:
                     return False
@@ -490,9 +516,9 @@ class UserModel:
                     users = []
                     for row in rows:
                         user = dict(row)
-                        user['is_admin'] = bool(user['is_admin'])
-                        user['is_disabled'] = bool(user.get('is_disabled', 0))
-                        user['remaining_pages'] = user['total_pages'] - user['used_pages']
+                        user["is_admin"] = bool(user["is_admin"])
+                        user["is_disabled"] = bool(user.get("is_disabled", 0))
+                        user["remaining_pages"] = user["total_pages"] - user["used_pages"]
                         users.append(user)
                     return users
         except Exception as e:
@@ -530,11 +556,14 @@ class UserModel:
         """
         try:
             async with self.db_manager.get_connection() as db:
-                cursor = await db.execute("""
+                cursor = await db.execute(
+                    """
                     UPDATE users
                     SET is_disabled = 1, session_token = NULL, session_expires_at = NULL
                     WHERE id = ?
-                """, (user_id,))
+                """,
+                    (user_id,),
+                )
                 await db.commit()
                 if cursor.rowcount != 1:
                     raise LookupError(f"user not found: {user_id}")
@@ -557,9 +586,12 @@ class UserModel:
         """
         try:
             async with self.db_manager.get_connection() as db:
-                cursor = await db.execute("""
+                cursor = await db.execute(
+                    """
                     UPDATE users SET is_disabled = 0 WHERE id = ?
-                """, (user_id,))
+                """,
+                    (user_id,),
+                )
                 await db.commit()
                 if cursor.rowcount != 1:
                     raise LookupError(f"user not found: {user_id}")
@@ -594,21 +626,21 @@ class RedemptionCodeModel:
         # 使用secrets生成安全的随机码
         return f"OCR-{secrets.token_hex(8).upper()}"
 
-    async def create_code(self,
-                         created_by: str,
-                         pages: int,
-                         max_uses: int = 1,
-                         expires_days: int | None = None,
-                         description: str | None = None) -> str | None:
+    async def create_code(
+        self,
+        created_by: str,
+        pages: int,
+        max_uses: int = 1,
+        expires_days: int | None = None,
+        description: str | None = None,
+    ) -> str | None:
         """创建兑换码"""
         if not isinstance(pages, int) or isinstance(pages, bool) or pages <= 0:
             return None
         if not isinstance(max_uses, int) or isinstance(max_uses, bool) or max_uses <= 0:
             return None
         if expires_days is not None and (
-            not isinstance(expires_days, int)
-            or isinstance(expires_days, bool)
-            or expires_days <= 0
+            not isinstance(expires_days, int) or isinstance(expires_days, bool) or expires_days <= 0
         ):
             return None
         try:
@@ -618,27 +650,21 @@ class RedemptionCodeModel:
                 expires_at = (datetime.now(UTC) + timedelta(days=expires_days)).isoformat()
 
             async with self.db_manager.get_connection() as db:
-                await db.execute("""
+                await db.execute(
+                    """
                     INSERT INTO redemption_codes (
                         code, pages, max_uses, used_count, created_by,
                         created_at, expires_at, is_active, description
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, (
-                    code,
-                    pages,
-                    max_uses,
-                    0,
-                    created_by,
-                    datetime.now(UTC).isoformat(),
-                    expires_at,
-                    1,
-                    description
-                ))
+                """,
+                    (code, pages, max_uses, 0, created_by, datetime.now(UTC).isoformat(), expires_at, 1, description),
+                )
                 await db.commit()
                 logger.info(f"兑换码 {code} 创建成功 (页数: {pages}, 用途: {max_uses})")
                 return code
         except Exception as e:
             import traceback
+
             logger.error(f"创建兑换码失败: {e}\n{traceback.format_exc()}")
             return None
 
@@ -647,13 +673,16 @@ class RedemptionCodeModel:
         try:
             async with self.db_manager.get_connection() as db:
                 db.row_factory = aiosqlite.Row
-                async with db.execute("""
+                async with db.execute(
+                    """
                     SELECT * FROM redemption_codes WHERE code = ?
-                """, (code,)) as cursor:
+                """,
+                    (code,),
+                ) as cursor:
                     row = await cursor.fetchone()
                     if row:
                         code_info = dict(row)
-                        code_info['is_active'] = bool(code_info['is_active'])
+                        code_info["is_active"] = bool(code_info["is_active"])
                         return code_info
                     return None
         except Exception as e:
@@ -667,13 +696,13 @@ class RedemptionCodeModel:
         if not code_info:
             return False, "兑换码不存在"
 
-        if not code_info['is_active']:
+        if not code_info["is_active"]:
             return False, "兑换码已被禁用"
 
-        if code_info['used_count'] >= code_info['max_uses']:
+        if code_info["used_count"] >= code_info["max_uses"]:
             return False, "兑换码已达到最大使用次数"
 
-        raw_expires_at = code_info['expires_at']
+        raw_expires_at = code_info["expires_at"]
         if raw_expires_at:
             try:
                 expires_at = _parse_expiry_utc(raw_expires_at)
@@ -772,9 +801,12 @@ class RedemptionCodeModel:
         """禁用兑换码"""
         try:
             async with self.db_manager.get_connection() as db:
-                cursor = await db.execute("""
+                cursor = await db.execute(
+                    """
                     UPDATE redemption_codes SET is_active = 0 WHERE code = ?
-                """, (code,))
+                """,
+                    (code,),
+                )
                 await db.commit()
                 if cursor.rowcount != 1:
                     logger.warning(f"禁用兑换码失败，兑换码不存在: {code}")
@@ -789,9 +821,12 @@ class RedemptionCodeModel:
         """激活兑换码"""
         try:
             async with self.db_manager.get_connection() as db:
-                cursor = await db.execute("""
+                cursor = await db.execute(
+                    """
                     UPDATE redemption_codes SET is_active = 1 WHERE code = ?
-                """, (code,))
+                """,
+                    (code,),
+                )
                 await db.commit()
                 if cursor.rowcount != 1:
                     logger.warning(f"激活兑换码失败，兑换码不存在: {code}")
@@ -845,8 +880,8 @@ class RedemptionCodeModel:
                     codes = []
                     for row in rows:
                         code_info = dict(row)
-                        code_info['is_active'] = bool(code_info['is_active'])
-                        code_info['remaining_uses'] = code_info['max_uses'] - code_info['used_count']
+                        code_info["is_active"] = bool(code_info["is_active"])
+                        code_info["remaining_uses"] = code_info["max_uses"] - code_info["used_count"]
                         codes.append(code_info)
                     return codes
         except Exception as e:
@@ -962,18 +997,14 @@ class RegistrationTokenModel:
         """生成唯一注册令牌"""
         return secrets.token_urlsafe(32)
 
-    async def create_token(self,
-                          created_by: str,
-                          max_uses: int = 1,
-                          expires_days: int | None = None,
-                          description: str | None = None) -> str | None:
+    async def create_token(
+        self, created_by: str, max_uses: int = 1, expires_days: int | None = None, description: str | None = None
+    ) -> str | None:
         """创建注册令牌"""
         if not isinstance(max_uses, int) or isinstance(max_uses, bool) or max_uses <= 0:
             return None
         if expires_days is not None and (
-            not isinstance(expires_days, int)
-            or isinstance(expires_days, bool)
-            or expires_days <= 0
+            not isinstance(expires_days, int) or isinstance(expires_days, bool) or expires_days <= 0
         ):
             return None
         try:
@@ -983,21 +1014,15 @@ class RegistrationTokenModel:
                 expires_at = (datetime.now(UTC) + timedelta(days=expires_days)).isoformat()
 
             async with self.db_manager.get_connection() as db:
-                await db.execute("""
+                await db.execute(
+                    """
                     INSERT INTO registration_tokens (
                         token, max_uses, used_count, created_by,
                         created_at, expires_at, is_active, description
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """, (
-                    token,
-                    max_uses,
-                    0,
-                    created_by,
-                    datetime.now(UTC).isoformat(),
-                    expires_at,
-                    1,
-                    description
-                ))
+                """,
+                    (token, max_uses, 0, created_by, datetime.now(UTC).isoformat(), expires_at, 1, description),
+                )
                 await db.commit()
                 logger.info(f"注册令牌创建成功 (最大使用次数: {max_uses})")
                 return token
@@ -1010,13 +1035,16 @@ class RegistrationTokenModel:
         try:
             async with self.db_manager.get_connection() as db:
                 db.row_factory = aiosqlite.Row
-                async with db.execute("""
+                async with db.execute(
+                    """
                     SELECT * FROM registration_tokens WHERE token = ?
-                """, (token,)) as cursor:
+                """,
+                    (token,),
+                ) as cursor:
                     row = await cursor.fetchone()
                     if row:
                         token_info = dict(row)
-                        token_info['is_active'] = bool(token_info['is_active'])
+                        token_info["is_active"] = bool(token_info["is_active"])
                         return token_info
                     return None
         except Exception as e:
@@ -1030,15 +1058,15 @@ class RegistrationTokenModel:
         if not token_info:
             return False, "注册令牌不存在"
 
-        if not token_info['is_active']:
+        if not token_info["is_active"]:
             return False, "注册令牌已被禁用"
 
-        if token_info['used_count'] >= token_info['max_uses']:
+        if token_info["used_count"] >= token_info["max_uses"]:
             # 自动关闭达到上限的令牌
             await self.deactivate_token(token)
             return False, "注册令牌已达到最大使用次数"
 
-        raw_expires_at = token_info['expires_at']
+        raw_expires_at = token_info["expires_at"]
         if raw_expires_at:
             try:
                 expires_at = _parse_expiry_utc(raw_expires_at)
@@ -1121,9 +1149,12 @@ class RegistrationTokenModel:
         """禁用注册令牌"""
         try:
             async with self.db_manager.get_connection() as db:
-                cursor = await db.execute("""
+                cursor = await db.execute(
+                    """
                     UPDATE registration_tokens SET is_active = 0 WHERE token = ?
-                """, (token,))
+                """,
+                    (token,),
+                )
                 await db.commit()
                 if cursor.rowcount != 1:
                     logger.warning("禁用注册令牌失败，令牌不存在")
@@ -1138,9 +1169,12 @@ class RegistrationTokenModel:
         """激活注册令牌"""
         try:
             async with self.db_manager.get_connection() as db:
-                cursor = await db.execute("""
+                cursor = await db.execute(
+                    """
                     UPDATE registration_tokens SET is_active = 1 WHERE token = ?
-                """, (token,))
+                """,
+                    (token,),
+                )
                 await db.commit()
                 if cursor.rowcount != 1:
                     logger.warning("激活注册令牌失败，令牌不存在")
@@ -1194,8 +1228,8 @@ class RegistrationTokenModel:
                     tokens = []
                     for row in rows:
                         token_info = dict(row)
-                        token_info['is_active'] = bool(token_info['is_active'])
-                        token_info['remaining_uses'] = token_info['max_uses'] - token_info['used_count']
+                        token_info["is_active"] = bool(token_info["is_active"])
+                        token_info["remaining_uses"] = token_info["max_uses"] - token_info["used_count"]
                         tokens.append(token_info)
                     return tokens
         except Exception as e:
@@ -1226,9 +1260,12 @@ class RegistrationTokenModel:
         """删除注册令牌"""
         try:
             async with self.db_manager.get_connection() as db:
-                cursor = await db.execute("""
+                cursor = await db.execute(
+                    """
                     DELETE FROM registration_tokens WHERE token = ?
-                """, (token,))
+                """,
+                    (token,),
+                )
                 await db.commit()
                 if cursor.rowcount != 1:
                     logger.warning("删除注册令牌失败，令牌不存在")

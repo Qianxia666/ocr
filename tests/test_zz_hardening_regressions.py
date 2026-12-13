@@ -1,4 +1,5 @@
 """安全加固回归测试：未认证上传、无效 PDF 处理、WebSocket 连接上限。"""
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -13,15 +14,11 @@ def client():
 
 def _login_or_register(client, username="admin_tester", password="AdminPass123"):
     """复用已有账号，避免新注册用户抢占「首个用户即管理员」语义。"""
-    response = client.post(
-        "/api/auth/login", json={"username": username, "password": password}
-    )
+    response = client.post("/api/auth/login", json={"username": username, "password": password})
     if response.status_code == 200:
         return
     client.post("/api/auth/register", json={"username": username, "password": password})
-    response = client.post(
-        "/api/auth/login", json={"username": username, "password": password}
-    )
+    response = client.post("/api/auth/login", json={"username": username, "password": password})
     assert response.status_code == 200, response.text
 
 
@@ -75,9 +72,7 @@ def test_websocket_manager_rejects_connection_over_capacity():
     import asyncio
 
     with pytest.raises(RuntimeError):
-        asyncio.get_event_loop_policy().new_event_loop().run_until_complete(
-            manager.connect(websocket=object())
-        )
+        asyncio.get_event_loop_policy().new_event_loop().run_until_complete(manager.connect(websocket=object()))
 
 
 def test_websocket_manager_capacity_configurable(monkeypatch):
@@ -153,9 +148,7 @@ async def test_ocr_failure_marks_page_failed_without_placeholder(monkeypatch):
 
     monkeypatch.setattr(processor, "_make_ocr_request", _raise_ocr_error)
     monkeypatch.setattr(processor, "_render_page_to_png", _fake_render)
-    monkeypatch.setattr(
-        page_processor_module.page_result_model, "update_page_result", _record_update
-    )
+    monkeypatch.setattr(page_processor_module.page_result_model, "update_page_result", _record_update)
 
     result = await processor._process_single_page(
         task_id="qc01-task",
@@ -206,9 +199,7 @@ def _login_non_admin(client):
         # 请求时可能带上旧的那个，导致「登录了 A 却是 B 的身份」的假故障。
         client.cookies.delete("ocr_session")
         client.post("/api/auth/register", json={"username": username, "password": password})
-        response = client.post(
-            "/api/auth/login", json={"username": username, "password": password}
-        )
+        response = client.post("/api/auth/login", json={"username": username, "password": password})
         assert response.status_code == 200, response.text
         payload = client.get("/api/user/current").json()
         user = payload.get("data") or {}
@@ -265,9 +256,7 @@ def test_websocket_non_admin_does_not_receive_admin_only_broadcast(client):
             established = ws.receive_json()
             assert established["type"] == "connection_established"
 
-            client.portal.call(
-                functools.partial(websocket_manager.broadcast, admin_payload, require_admin=True)
-            )
+            client.portal.call(functools.partial(websocket_manager.broadcast, admin_payload, require_admin=True))
 
             # 若管理员消息泄漏，下一条收到的将是 monitoring_update 而不是 pong
             ws.send_json({"type": "ping"})
@@ -353,9 +342,7 @@ def test_login_persists_hashed_session_token_only(client):
     username = "s05_hash_tester"
     password = "AdminPass123"
     client.post("/api/auth/register", json={"username": username, "password": password})
-    response = client.post(
-        "/api/auth/login", json={"username": username, "password": password}
-    )
+    response = client.post("/api/auth/login", json={"username": username, "password": password})
     assert response.status_code == 200, response.text
 
     # 明文 token 只从本次响应的 Set-Cookie 头读取：共享 module 级 cookie jar 可能残留
@@ -393,9 +380,7 @@ async def test_expired_session_is_rejected_and_token_cleared():
     await db_manager.initialize()
     user_model = UserModel(db_manager)
 
-    user_id = await user_model.create_user(
-        username="s05_expiry_tester", password="AdminPass123"
-    )
+    user_id = await user_model.create_user(username="s05_expiry_tester", password="AdminPass123")
     assert user_id, "测试用户创建失败"
 
     token = "s05-regression-token-0123456789"
@@ -498,15 +483,11 @@ def test_login_rate_limit_returns_429_with_retry_after(client, monkeypatch):
 
     try:
         for attempt in range(3):
-            response = client.post(
-                "/api/auth/login", json={"username": username, "password": "WrongPass123"}
-            )
+            response = client.post("/api/auth/login", json={"username": username, "password": "WrongPass123"})
             assert response.status_code == 401, f"第 {attempt + 1} 次失败登录应为 401: {response.text}"
 
         # 第 MAX+1 次即使密码正确也必须被拦：证明限速发生在凭据校验之前
-        blocked = client.post(
-            "/api/auth/login", json={"username": username, "password": password}
-        )
+        blocked = client.post("/api/auth/login", json={"username": username, "password": password})
         assert blocked.status_code == 429, blocked.text
         retry_after = blocked.headers.get("Retry-After")
         assert retry_after is not None, f"429 响应缺少 Retry-After 头: {dict(blocked.headers)}"
@@ -515,13 +496,9 @@ def test_login_rate_limit_returns_429_with_retry_after(client, monkeypatch):
 
         # 不存在的用户名同样按 (IP, 用户名) 计数，超限后响应与存在账号的完全一致 → 无枚举通道
         for _ in range(3):
-            ghost = client.post(
-                "/api/auth/login", json={"username": ghost_username, "password": "WrongPass123"}
-            )
+            ghost = client.post("/api/auth/login", json={"username": ghost_username, "password": "WrongPass123"})
             assert ghost.status_code == 401, ghost.text
-        ghost_blocked = client.post(
-            "/api/auth/login", json={"username": ghost_username, "password": "WrongPass123"}
-        )
+        ghost_blocked = client.post("/api/auth/login", json={"username": ghost_username, "password": "WrongPass123"})
         assert ghost_blocked.status_code == 429, ghost_blocked.text
         assert "Retry-After" in ghost_blocked.headers
         assert ghost_blocked.json() == blocked.json(), "超限响应不得区分账号是否存在"
@@ -556,9 +533,7 @@ def test_sliding_window_limiter_expires_and_resets():
     limiter.reset("k")
     assert limiter.peek("k") == 0
 
-    disabled = SlidingWindowLimiter(
-        max_attempts=1, window_seconds=10, enabled=False, clock=lambda: now[0]
-    )
+    disabled = SlidingWindowLimiter(max_attempts=1, window_seconds=10, enabled=False, clock=lambda: now[0])
     for _ in range(5):
         assert disabled.allow("k") == (True, 0), "关闭限速时不得拒绝任何请求"
 
@@ -568,9 +543,7 @@ def test_sliding_window_limiter_caps_tracked_keys():
     from core.rate_limit import SlidingWindowLimiter
 
     now = [2000.0]
-    limiter = SlidingWindowLimiter(
-        max_attempts=5, window_seconds=60, max_keys=2, clock=lambda: now[0]
-    )
+    limiter = SlidingWindowLimiter(max_attempts=5, window_seconds=60, max_keys=2, clock=lambda: now[0])
     for index in range(20):
         assert limiter.allow(f"host:{index}")[0] is True
 
@@ -597,14 +570,9 @@ def test_login_rate_limit_is_per_username_not_per_ip(client, monkeypatch):
     try:
         for _ in range(3):
             client.post("/api/auth/login", json={"username": victim, "password": "WrongPass123"})
-        assert (
-            client.post("/api/auth/login", json={"username": victim, "password": password}).status_code
-            == 429
-        )
+        assert client.post("/api/auth/login", json={"username": victim, "password": password}).status_code == 429
 
-        other = client.post(
-            "/api/auth/login", json={"username": bystander, "password": password}
-        )
+        other = client.post("/api/auth/login", json={"username": bystander, "password": password})
         assert other.status_code == 200, f"同一 IP 的其他用户不应被限速: {other.text}"
     finally:
         limiter.reset(victim_key)
@@ -671,9 +639,7 @@ def test_s12_public_task_error_masks_internal_text(caplog):
     test_logger = logging.getLogger("s12_test_logger")
 
     with caplog.at_level(logging.WARNING, logger="s12_test_logger"):
-        masked = public_task_error(
-            "failed", raw, test_logger, task_id="t1", user_id="u1", route="unit"
-        )
+        masked = public_task_error("failed", raw, test_logger, task_id="t1", user_id="u1", route="unit")
 
     assert masked == "任务处理失败，请稍后重试或联系管理员"
     # 原始文本必须留在日志里，便于排障

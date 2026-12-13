@@ -18,14 +18,10 @@ def _resolve_max_image_pixels() -> int:
     try:
         parsed = int(raw_value)
     except (TypeError, ValueError):
-        logger.warning(
-            "IMG_MAX_PIXELS=%r 非法，回退默认上限 %s", raw_value, DEFAULT_MAX_IMAGE_PIXELS
-        )
+        logger.warning("IMG_MAX_PIXELS=%r 非法，回退默认上限 %s", raw_value, DEFAULT_MAX_IMAGE_PIXELS)
         return DEFAULT_MAX_IMAGE_PIXELS
     if parsed <= 0:
-        logger.warning(
-            "IMG_MAX_PIXELS=%r 必须为正整数，回退默认上限 %s", raw_value, DEFAULT_MAX_IMAGE_PIXELS
-        )
+        logger.warning("IMG_MAX_PIXELS=%r 必须为正整数，回退默认上限 %s", raw_value, DEFAULT_MAX_IMAGE_PIXELS)
         return DEFAULT_MAX_IMAGE_PIXELS
     return parsed
 
@@ -53,10 +49,7 @@ class ImageTooLargeError(ValueError):
         self.max_pixels = max_pixels
         if width is not None and height is not None:
             total_pixels = width * height
-            message = (
-                f"图片像素总量超限：{width}x{height}={total_pixels} 像素，"
-                f"超过上限 {max_pixels} 像素"
-            )
+            message = f"图片像素总量超限：{width}x{height}={total_pixels} 像素，超过上限 {max_pixels} 像素"
         else:
             message = f"图片像素总量超限：超过上限 {max_pixels} 像素"
             if detail:
@@ -133,9 +126,7 @@ def build_image_data_url(image_data: bytes) -> str:
 def _prepare_image_for_compression(image: Image.Image) -> Image.Image:
     working_image = ImageOps.exif_transpose(image)
 
-    if working_image.mode in ("RGBA", "LA") or (
-        working_image.mode == "P" and "transparency" in working_image.info
-    ):
+    if working_image.mode in ("RGBA", "LA") or (working_image.mode == "P" and "transparency" in working_image.info):
         alpha_image = working_image.convert("RGBA")
         background = Image.new("RGBA", alpha_image.size, (255, 255, 255, 255))
         return Image.alpha_composite(background, alpha_image).convert("RGB")
