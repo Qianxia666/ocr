@@ -5,7 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{{ title }}</title>
   <link rel="icon" href="{{ favicon_url }}" type="image/x-icon">
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="/static/vendor/tailwindcss-3.4.16.min.js"></script>
+  <!-- 富文本消毒器：固定版本 + SRI（与 templates/web.html 保持一致，随 sanitize.js 一起提供
+       purifyHtml）。本页现有 sink 全部是纯文本字段走 escapeHtml，这里预置依赖是为了让
+       purifyHtml 不会因为 DOMPurify 缺失而静默降级成纯文本，接入富文本时无需再改 <head> -->
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.5.1/dist/purify.min.js"
+          integrity="sha384-0wW2WsM7JTc/TTsxe+kNSzU+dvZH64ADzDeTAofsegjyZ0zHFqR13c2PNlRYidAV"
+          crossorigin="anonymous" defer></script>
+  <!-- 输出安全工具：escapeHtml / purifyHtml（全站单一实现，见 /static/sanitize.js） -->
+  <script src="/static/sanitize.js"></script>
+  <!-- 非阻塞轻提示（aria-live="polite"）：替代 alert 弹窗，必须早于内联脚本加载 -->
+  <script src="/static/toast.js"></script>
   <script>
     tailwind.config = {
       corePlugins: {
@@ -16,39 +26,48 @@
   <link rel="stylesheet" href="/static/console.css">
 </head>
 <body class="h-screen bg-gradient-to-br from-blue-50 via-white to-blue-50 flex flex-col overflow-hidden">
+  <!-- 跳转链接（WCAG 2.4.1）：键盘用户可一键跳过顶栏菜单，直达主内容 -->
+  <a class="skip-link" href="#main-content">跳到主内容</a>
+
   <!-- 顶栏 -->
   <header class="bg-white border-b border-blue-200 shadow-sm flex-shrink-0 z-40">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 sm:py-3.5 flex items-center justify-between relative">
       <h1 class="text-lg sm:text-xl md:text-2xl font-bold text-blue-700">任务管理</h1>
 
       <!-- 菜单按钮 -->
-      <button id="menu-btn" class="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center hover:bg-blue-50 active:bg-blue-100 rounded-lg transition-all duration-200 flex-shrink-0">
+      <button id="menu-btn" type="button" aria-label="打开菜单" aria-expanded="false" aria-controls="menu-dropdown" class="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center hover:bg-blue-50 active:bg-blue-100 rounded-lg transition-all duration-200 flex-shrink-0">
         <svg class="w-6 h-6 sm:w-6 sm:h-6 text-blue-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/>
         </svg>
       </button>
 
-      <!-- 下拉菜单 -->
-      <div id="menu-dropdown">
-        <div class="menu-item" onclick="window.location.href='{{ password_prefix }}/admin'">
-          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <!-- 下拉菜单：与 admin.html / admin_users.html 等 5 个后台页保持一致，
+           改用真正的 dialog 语义 + #menu-scrim + dialog.js 的焦点陷阱 / Esc 关闭 / 焦点归还。
+           原实现是 <div onclick> 条目，键盘用户无法进入菜单，也没有 aria-expanded 状态。 -->
+      <div aria-labelledby="menu-title" aria-modal="true" id="menu-dropdown" role="dialog">
+        <h2 class="visually-hidden" id="menu-title">任务管理菜单</h2>
+        <a class="menu-item" href="{{ password_prefix }}/admin">
+          <svg aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/>
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
           </svg>
           返回管理后台
-        </div>
-        <div class="menu-item" onclick="window.location.href='{{ password_prefix }}/'">
-          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        </a>
+        <a class="menu-item" href="{{ password_prefix }}/">
+          <svg aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/>
           </svg>
           返回主页
-        </div>
+        </a>
       </div>
     </div>
   </header>
 
+  <!-- 弹层蒙层：z-index 低于 header 的 z-40，才能让头部内的下拉层浮在其上 -->
+  <div id="menu-scrim"></div>
+
   <!-- 主内容 -->
-  <div class="flex-1 overflow-auto p-4">
+  <main class="flex-1 overflow-auto p-4" id="main-content" tabindex="-1">
     <div class="max-w-7xl mx-auto">
       <!-- 统计卡片 -->
       <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
@@ -74,11 +93,11 @@
       <div class="bg-white rounded-lg shadow-md p-4 mb-4">
         <div class="flex flex-wrap gap-4 items-end">
           <div class="flex-1 min-w-[200px]">
-            <label class="block text-sm font-medium text-gray-700 mb-1">搜索</label>
+            <label for="search-input" class="block text-sm font-medium text-gray-700 mb-1">搜索</label>
             <input type="text" id="search-input" placeholder="搜索文件名、用户名、UUID或内容..." class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-400">
           </div>
           <div class="flex-1 min-w-[200px]">
-            <label class="block text-sm font-medium text-gray-700 mb-1">状态筛选</label>
+            <label for="status-filter" class="block text-sm font-medium text-gray-700 mb-1">状态筛选</label>
             <select id="status-filter" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-400">
               <option value="">所有状态</option>
               <option value="pending">等待中</option>
@@ -88,7 +107,7 @@
               <option value="cancelled">已取消</option>
             </select>
           </div>
-          <button onclick="loadTasks()" class="px-6 py-2 border-2 border-blue-600 bg-white hover:bg-blue-50 active:bg-blue-100 text-blue-700 rounded-lg shadow-sm transition-all duration-200">
+          <button type="button" onclick="loadTasks()" class="px-6 py-2 border-2 border-blue-600 bg-white hover:bg-blue-50 active:bg-blue-100 text-blue-700 rounded-lg shadow-sm transition-all duration-200">
             应用筛选
           </button>
         </div>
@@ -120,7 +139,7 @@
         <!-- 分页控件 -->
         <div class="px-4 py-3 border-t border-gray-200 flex items-center justify-between">
           <div class="flex items-center gap-2">
-            <span class="text-sm text-gray-700">每页显示:</span>
+            <label for="page-size" class="text-sm text-gray-700">每页显示:</label>
             <select id="page-size" class="border border-gray-300 rounded px-2 py-1 text-sm" onchange="changePageSize()">
               <option value="20">20</option>
               <option value="50">50</option>
@@ -133,13 +152,13 @@
           </div>
           <div class="flex items-center gap-2">
             <span class="text-sm text-gray-700" id="page-info">第 1 页 / 共 1 页</span>
-            <button onclick="changePage(-1)" id="prev-page" class="px-3 py-1 border border-gray-300 rounded hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed">上一页</button>
-            <button onclick="changePage(1)" id="next-page" class="px-3 py-1 border border-gray-300 rounded hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed">下一页</button>
+            <button type="button" onclick="changePage(-1)" id="prev-page" class="px-3 py-1 border border-gray-300 rounded hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed">上一页</button>
+            <button type="button" onclick="changePage(1)" id="next-page" class="px-3 py-1 border border-gray-300 rounded hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed">下一页</button>
           </div>
         </div>
       </div>
     </div>
-  </div>
+  </main>
 
   <!-- 内容查看模态框 -->
   <div id="content-modal" class="fixed inset-0 bg-black bg-opacity-50 hidden z-50 flex items-center justify-center p-4">
@@ -147,7 +166,7 @@
       <!-- 模态框头部 -->
       <div class="flex items-center justify-between p-4 border-b border-gray-200">
         <h2 class="text-xl font-bold text-gray-900" id="modal-title">OCR内容</h2>
-        <button onclick="closeContentModal()" class="text-gray-400 hover:text-gray-600 text-2xl leading-none">&times;</button>
+        <button type="button" onclick="closeContentModal()" class="text-gray-400 hover:text-gray-600 text-2xl leading-none">&times;</button>
       </div>
 
       <!-- 模态框内容 -->
@@ -177,16 +196,17 @@
 
       <!-- 模态框底部 -->
       <div class="flex items-center justify-between p-4 border-t border-gray-200">
-        <button onclick="copyAllContent()" class="px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg transition-colors">
+        <button type="button" onclick="copyAllContent()" class="px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg transition-colors">
           复制全部内容
         </button>
-        <button onclick="closeContentModal()" class="px-4 py-2 bg-gray-600 hover:bg-gray-700 text-white rounded-lg transition-colors">
+        <button type="button" onclick="closeContentModal()" class="px-4 py-2 bg-gray-600 hover:bg-gray-700 text-white rounded-lg transition-colors">
           关闭
         </button>
       </div>
     </div>
   </div>
 
+  <script src="/static/dialog.js"></script>
   <script>
     const passwordPrefix = "{{ password_prefix }}";
 
@@ -343,7 +363,7 @@
         'failed': '失败',
         'cancelled': '已取消'
       };
-      const statusText = statusLabels[task.status] || task.status;
+      const statusText = escapeHtml(statusLabels[task.status] || task.status);
 
       // 状态徽章样式
       let statusBadge = '';
@@ -364,30 +384,36 @@
       const taskType = ['pdf', 'pdf_ocr'].includes(task.task_type) ? 'PDF' : '图片';
       const rawProgress = Number(task.progress || 0);
       const progressDetail = `${Math.round(rawProgress <= 1 ? rawProgress * 100 : rawProgress)}%`;
-      const createdAt = formatDateTime(task.created_at);
+      const createdAt = escapeHtml(formatDateTime(task.created_at));
       const username = task.username || '未知用户';
+      const safeUsername = escapeHtml(username);
+      const safeTaskId = escapeHtml(task.id);
+      const safeFileName = escapeHtml(task.file_name || '-');
       const detailLabel = taskDetailState.get(task.id) ? '收起详情' : '展开详情';
 
       const canViewContent = task.status === 'completed';
+      // S-03：不用内联 onclick（HTML 转义无法保护 JS 字符串上下文），
+      // 改为 data-* + 事件委托，任务 id 只作为属性值存在。
       const viewButton = canViewContent
-        ? `<button type="button" class="text-sm hover:underline" onclick="event.stopPropagation(); viewContent('${task.id}')">查看结果</button>`
+        ? `<button type="button" class="text-sm hover:underline" data-action="view" data-task-id="${safeTaskId}">查看结果</button>`
         : '';
 
       const canCancel = task.status === 'pending' || task.status === 'processing';
       const cancelButton = canCancel
-        ? `<button type="button" class="text-sm is-danger hover:underline" onclick="event.stopPropagation(); cancelTask('${task.id}')">停止任务</button>`
+        ? `<button type="button" class="text-sm is-danger hover:underline" data-action="cancel" data-task-id="${safeTaskId}">停止任务</button>`
         : '';
 
+      // 以下模板只包含已 escapeHtml() 的纯文本插值，不含任何原始 HTML
       return `
-        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${username}</td>
-        <td class="px-6 py-4 whitespace-nowrap cell-code" title="${task.id}"><span class="id-clip">${task.id}</span></td>
-        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${task.file_name || '-'} </td>
+        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${safeUsername}</td>
+        <td class="px-6 py-4 whitespace-nowrap cell-code" title="${safeTaskId}"><span class="id-clip">${safeTaskId}</span></td>
+        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${safeFileName} </td>
         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-600">${taskType}</td>
         <td class="px-6 py-4 whitespace-nowrap">${statusBadge}</td>
         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-600">${progressDetail}</td>
         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-600">${createdAt}</td>
         <td class="px-6 py-4 whitespace-nowrap ops">
-          <button type="button" class="text-sm hover:underline" onclick="event.stopPropagation(); toggleTaskDetails('${task.id}')">${detailLabel}</button>
+          <button type="button" class="text-sm hover:underline" data-action="toggle" data-task-id="${safeTaskId}">${detailLabel}</button>
           ${viewButton}
           ${cancelButton}
         </td>
@@ -410,13 +436,14 @@
         "failed": "失败",
         "cancelled": "已取消"
       };
-      const statusText = statusLabels[task.status] || task.status;
+      const statusText = escapeHtml(statusLabels[task.status] || task.status);
 
+      // 详情行含任务 ID / 队列状态 / 客户端 IP / 错误信息，全部为不可信文本 → 逐字段转义
       detailCell.innerHTML = `
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
             <p class="text-xs text-gray-500 uppercase tracking-wider">任务 ID</p>
-            <p class="font-mono text-sm text-gray-800 break-all">${task.id}</p>
+            <p class="font-mono text-sm text-gray-800 break-all">${escapeHtml(task.id)}</p>
           </div>
           <div>
             <p class="text-xs text-gray-500 uppercase tracking-wider">任务状态</p>
@@ -424,19 +451,19 @@
           </div>
           <div>
             <p class="text-xs text-gray-500 uppercase tracking-wider">队列状态</p>
-            <p class="text-sm text-gray-800">${task.queue_status || '-'}</p>
+            <p class="text-sm text-gray-800">${escapeHtml(task.queue_status || '-')}</p>
           </div>
           <div>
             <p class="text-xs text-gray-500 uppercase tracking-wider">创建时间</p>
-            <p class="text-sm text-gray-800">${formatDateTime(task.created_at)}</p>
+            <p class="text-sm text-gray-800">${escapeHtml(formatDateTime(task.created_at))}</p>
           </div>
           <div>
             <p class="text-xs text-gray-500 uppercase tracking-wider">开始时间</p>
-            <p class="text-sm text-gray-800">${formatDateTime(task.started_at)}</p>
+            <p class="text-sm text-gray-800">${escapeHtml(formatDateTime(task.started_at))}</p>
           </div>
           <div>
             <p class="text-xs text-gray-500 uppercase tracking-wider">完成时间</p>
-            <p class="text-sm text-gray-800">${formatDateTime(task.completed_at)}</p>
+            <p class="text-sm text-gray-800">${escapeHtml(formatDateTime(task.completed_at))}</p>
           </div>
           <div>
             <p class="text-xs text-gray-500 uppercase tracking-wider">文件大小</p>
@@ -444,14 +471,14 @@
           </div>
           <div>
             <p class="text-xs text-gray-500 uppercase tracking-wider">处理进度</p>
-            <p class="text-sm text-gray-800">${task.processed_pages || 0} / ${task.total_pages || 0}</p>
+            <p class="text-sm text-gray-800">${Number(task.processed_pages) || 0} / ${Number(task.total_pages) || 0}</p>
           </div>
           <div>
             <p class="text-xs text-gray-500 uppercase tracking-wider">用户IP</p>
-            <p class="text-sm text-gray-800">${task.client_ip || '-'}</p>
+            <p class="text-sm text-gray-800">${escapeHtml(task.client_ip || '-')}</p>
           </div>
         </div>
-        ${task.error_message ? `<p class="text-sm text-red-600 mt-3">错误信息: ${task.error_message}</p>` : ''}
+        ${task.error_message ? `<p class="text-sm text-red-600 mt-3">错误信息: ${escapeHtml(task.error_message)}</p>` : ''}
       `;
       detailRow.appendChild(detailCell);
       return detailRow;
@@ -462,14 +489,26 @@
       const newState = !currentState;
       taskDetailState.set(taskId, newState);
 
-      const detailRow = document.querySelector(`tr[data-detail-for="${taskId}"]`);
+      // S-03：不使用 `tr[data-detail-for="${taskId}"]` 这类拼接选择器
+      // （id 中含引号/方括号会破坏 CSS 选择器语义），改为 dataset 精确比对。
+      let detailRow = null;
+      document.querySelectorAll('tr[data-detail-for]').forEach((row) => {
+        if (row.dataset.detailFor === taskId) {
+          detailRow = row;
+        }
+      });
       if (detailRow) {
         detailRow.classList.toggle('hidden', !newState);
       }
 
-      const summaryRow = document.querySelector(`tr[data-task-id="${taskId}"]`);
+      let summaryRow = null;
+      document.querySelectorAll('tr[data-task-id]').forEach((row) => {
+        if (row.dataset.taskId === taskId) {
+          summaryRow = row;
+        }
+      });
       if (summaryRow) {
-        const toggleButton = summaryRow.querySelector('button[onclick*="toggleTaskDetails"]');
+        const toggleButton = summaryRow.querySelector('button[data-action="toggle"]');
         if (toggleButton) {
           toggleButton.textContent = newState ? '收起详情' : '展开详情';
         }
@@ -486,14 +525,14 @@
         });
         const data = await response.json();
         if (data.status === 'success') {
-          alert(data.message || '任务已停止');
+          showToast(data.message || '任务已停止', 'success');
           loadTasks();
         } else {
-          alert(data.message || '操作失败');
+          showToast(data.message || '操作失败', 'error');
         }
       } catch (err) {
         console.error('取消任务失败:', err);
-        alert('操作失败，请重试');
+        showToast('操作失败，请重试', 'error');
       }
     }
 
@@ -602,12 +641,14 @@
 
           const pageContent = page.content || page.error_message || '无内容';
 
+          // page.content 是 OCR 识别结果（任何上传图片/PDF 的文本都能进入），必须转义后再拼值；
+          // 外层 whitespace-pre-wrap 保证换行照常显示，转义只影响 "<" "&" 等字符的渲染结果。
           pageDiv.innerHTML = `
             <div class="flex items-center justify-between mb-2">
-              <h3 class="font-medium text-gray-900">第 ${page.page_number} 页</h3>
-              <span class="text-xs ${pageStatus}">${pageStatusText}</span>
+              <h3 class="font-medium text-gray-900">第 ${escapeHtml(page.page_number)} 页</h3>
+              <span class="text-xs ${pageStatus}">${escapeHtml(pageStatusText)}</span>
             </div>
-            <div class="bg-gray-50 p-3 rounded text-sm whitespace-pre-wrap font-mono">${pageContent}</div>
+            <div class="bg-gray-50 p-3 rounded text-sm whitespace-pre-wrap font-mono">${escapeHtml(pageContent)}</div>
           `;
 
           pagesContainer.appendChild(pageDiv);
@@ -629,7 +670,7 @@
     // 复制全部内容
     function copyAllContent() {
       if (!currentContentData || !currentContentData.pages) {
-        alert('没有可复制的内容');
+        showToast('没有可复制的内容', 'error');
         return;
       }
 
@@ -645,10 +686,10 @@
       });
 
       navigator.clipboard.writeText(allText).then(() => {
-        alert('内容已复制到剪贴板');
+        showToast('内容已复制到剪贴板', 'success');
       }).catch(err => {
         console.error('复制失败:', err);
-        alert('复制失败，请手动复制');
+        showToast('复制失败，请手动复制', 'error');
       });
     }
 
@@ -663,15 +704,63 @@
         hasLoadedData = true;
 
         // 加载后启动自动刷新
-        autoRefreshInterval = setInterval(() => {
-          loadTasks();
-        }, 60000);
+        startAutoRefresh();
       }
     }
+
+    // 启动自动刷新（幂等：已有句柄时不会重复创建）
+    function startAutoRefresh() {
+      if (autoRefreshInterval !== null) {
+        return;
+      }
+      autoRefreshInterval = setInterval(() => {
+        loadTasks();
+      }, 60000);
+    }
+
+    // 停止自动刷新并释放句柄
+    function stopAutoRefresh() {
+      if (autoRefreshInterval !== null) {
+        clearInterval(autoRefreshInterval);
+        autoRefreshInterval = null;
+      }
+    }
+
+    // 标签页转入后台时暂停轮询，回到前台恢复；页面卸载时彻底清理
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        stopAutoRefresh();
+      } else if (hasLoadedData) {
+        startAutoRefresh();
+      }
+    });
+    window.addEventListener('pagehide', stopAutoRefresh);
 
     // 页面加载时初始化
     window.addEventListener('load', () => {
       loadDataManually();
+
+      // S-03：任务表格内的按钮统一走事件委托，避免把任务 id 拼进内联 onclick。
+      const tasksTbody = document.getElementById('tasks-table');
+      tasksTbody.addEventListener('click', (event) => {
+        const button = event.target.closest('button[data-action]');
+        if (!button || !tasksTbody.contains(button)) {
+          return;
+        }
+        event.stopPropagation();
+        const action = button.dataset.action;
+        const taskId = button.dataset.taskId;
+        if (!taskId) {
+          return;
+        }
+        if (action === 'view') {
+          viewContent(taskId);
+        } else if (action === 'cancel') {
+          cancelTask(taskId);
+        } else if (action === 'toggle') {
+          toggleTaskDetails(taskId);
+        }
+      });
 
       // 搜索框输入时使用防抖
       const searchInput = document.getElementById('search-input');
@@ -692,23 +781,21 @@
       });
     });
 
-    // 菜单控制
+    // 菜单控制：焦点陷阱 / Esc / 蒙层点击 / 焦点归还全部交给 dialog.js 内核，
+    // 页面侧只负责「开 / 关」，与 admin.html 等 5 个后台页一致。
+    // （initDialog 由 /static/dialog.js 提供，见文件末尾的 <script src>。）
     const menuBtn = document.getElementById('menu-btn');
     const menuDropdown = document.getElementById('menu-dropdown');
+    const menuScrim = document.getElementById('menu-scrim');
+    const menuDialog = window.initDialog(menuDropdown, { opener: menuBtn, scrim: menuScrim });
 
     menuBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      menuDropdown.classList.toggle('show');
-    });
-
-    // 点击页面其他地方关闭菜单
-    document.addEventListener('click', () => {
-      menuDropdown.classList.remove('show');
-    });
-
-    // 阻止菜单内点击事件冒泡
-    menuDropdown.addEventListener('click', (e) => {
-      e.stopPropagation();
+      if (menuDialog.isOpen()) {
+        menuDialog.close();
+      } else {
+        menuDialog.open();
+      }
     });
   </script>
 </body>

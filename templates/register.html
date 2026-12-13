@@ -5,15 +5,28 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>用户注册 · 识别台</title>
     <link rel="icon" href="{{ favicon_url }}" type="image/x-icon">
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://cdn.jsdelivr.net/npm/marked@4.3.0/marked.min.js"></script>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/github-markdown-css@5.5.1/github-markdown.min.css">
+    <script src="/static/vendor/tailwindcss-3.4.16.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js"
+        integrity="sha384-948ahk4ZmxYVYOc+rxN1H2gM1EJ2Duhp7uHtZ4WSLkV4Vtx5MUqnV+l7u9B+jFv+"
+        crossorigin="anonymous"></script>
+    <!-- 富文本消毒器：固定版本 + SRI，与 web.html 保持完全一致。用于净化用户协议 Markdown 输出 -->
+    <script src="https://cdn.jsdelivr.net/npm/dompurify@3.5.1/dist/purify.min.js"
+            integrity="sha384-0wW2WsM7JTc/TTsxe+kNSzU+dvZH64ADzDeTAofsegjyZ0zHFqR13c2PNlRYidAV"
+            crossorigin="anonymous" defer></script>
+    <!-- 输出安全工具(escapeHtml / purifyHtml)：依赖上面的 DOMPurify，需同步加载以保证内联脚本可用 -->
+    <script src="/static/sanitize.js"></script>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/github-markdown-css@5.5.1/github-markdown.min.css"
+          integrity="sha384-e9Z5Y4NP8q09WWmORPPBa0O1ZwQbbp3DDIFLatAwPCB7uxLR46YRAGw/QI/mxsBj"
+          crossorigin="anonymous">
     {% if turnstile_enabled %}
     <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
     {% endif %}
     <link rel="stylesheet" href="/static/console.css">
 </head>
 <body>
+
+<!-- 跳转链接（WCAG 2.4.1）：键盘用户可跳过说明区，直达注册表单 -->
+<a class="skip-link" href="#main-content">跳到主内容</a>
 
 <div class="gate">
 
@@ -39,11 +52,11 @@
         <div class="gate-side-foot">
             <span>v1.0</span>
             <span>·</span>
-            <a href="https://github.com/Qianxia666/ocr" target="_blank">GitHub</a>
+            <a href="https://github.com/Qianxia666/ocr" target="_blank" rel="noopener noreferrer">GitHub</a>
         </div>
     </aside>
 
-    <main class="gate-main">
+    <main class="gate-main" id="main-content" tabindex="-1">
         <div class="gate-wrap">
 
             <div class="gate-head">
@@ -73,7 +86,7 @@
 
                 <div class="gate-check">
                     <input type="checkbox" id="register-agree" required>
-                    <label for="register-agree">我已阅读并同意 <a href="#" onclick="showAgreement(event)">《用户协议》</a></label>
+                    <label for="register-agree">我已阅读并同意 <button type="button" class="linklike" onclick="showAgreement(event)">《用户协议》</button></label>
                 </div>
 
                 <button type="submit" id="submit-btn" class="gate-submit">注册 →</button>
@@ -131,16 +144,14 @@
                 const modal = document.getElementById('agreement-modal');
                 const contentDiv = document.getElementById('agreement-content');
 
-                if (typeof marked !== 'undefined') {
-                    if (typeof marked.parse === 'function') {
-                        contentDiv.innerHTML = marked.parse(content);
-                    } else if (typeof marked === 'function') {
-                        contentDiv.innerHTML = marked(content);
-                    } else {
-                        contentDiv.innerHTML = content.replace(/\n/g, '<br>');
-                    }
+                if (typeof marked !== 'undefined' && typeof marked.parse === 'function') {
+                    // 协议是后台配置的 Markdown 富文本：保留渲染，输出必须经 purifyHtml 净化
+                    contentDiv.innerHTML = purifyHtml(marked.parse(content));
+                } else if (typeof marked === 'function') {
+                    contentDiv.innerHTML = purifyHtml(marked(content));
                 } else {
-                    contentDiv.innerHTML = content.replace(/\n/g, '<br>');
+                    // marked 未加载：降级为纯文本，先转义再换行，绝不写入原始 HTML
+                    contentDiv.innerHTML = escapeHtml(content).replace(/\n/g, '<br>');
                 }
 
                 modal.classList.remove('hidden');

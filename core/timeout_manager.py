@@ -1,10 +1,12 @@
 import asyncio
-import time
+import contextlib
 import logging
-from typing import Dict, Any, Optional, Callable, List
-from datetime import datetime, timezone
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from enum import Enum
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +32,7 @@ class TimeoutConfig:
     max_retries: int = 3
     retry_delay: float = 1.0
     action: TimeoutAction = TimeoutAction.CANCEL
-    callback: Optional[Callable] = None
+    callback: Callable | None = None
 
 @dataclass
 class TimeoutContext:
@@ -39,32 +41,32 @@ class TimeoutContext:
     level: TimeoutLevel
     config: TimeoutConfig
     start_time: float
-    task_id: Optional[str] = None
-    page_number: Optional[int] = None
-    metadata: Dict[str, Any] = field(default_factory=dict)
+    task_id: str | None = None
+    page_number: int | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
     warning_sent: bool = False
     retry_count: int = 0
-    
+
     @property
     def elapsed_time(self) -> float:
         """已经过的时间"""
         return time.time() - self.start_time
-    
+
     @property
     def remaining_time(self) -> float:
         """剩余时间"""
         return max(0, self.config.timeout_seconds - self.elapsed_time)
-    
+
     @property
     def progress_ratio(self) -> float:
         """进度比例 (0-1)"""
         return min(1.0, self.elapsed_time / self.config.timeout_seconds)
-    
+
     @property
     def is_warning_threshold_reached(self) -> bool:
         """是否达到预警阈值"""
         return self.progress_ratio >= self.config.warning_threshold
-    
+
     @property
     def is_timeout(self) -> bool:
         """是否已超时"""
@@ -81,11 +83,11 @@ class TimeoutManager:
         """
         self._runtime_config = runtime_config
         self.websocket_manager = websocket_manager
-        self._active_timeouts: Dict[str, TimeoutContext] = {}
-        self._timeout_tasks: Dict[str, asyncio.Task] = {}
+        self._active_timeouts: dict[str, TimeoutContext] = {}
+        self._timeout_tasks: dict[str, asyncio.Task] = {}
         self._lock = asyncio.Lock()
         self._running = False
-        self._monitor_task: Optional[asyncio.Task] = None
+        self._monitor_task: asyncio.Task | None = None
 
         # 默认超时配置
         self._default_configs = {
@@ -146,17 +148,17 @@ class TimeoutManager:
                 logger.warning(f"api_request_timeout值无效({timeout})，使用默认值300")
                 return 300
         return 300
-    
+
     async def start(self):
         """启动超时管理器"""
         if self._running:
             return
-        
+
         self._running = True
         # 启动监控任务
         self._monitor_task = asyncio.create_task(self._monitor_timeouts())
         logger.info("超时管理器已启动")
-    
+
     async def stop(self):
         """停止超时管理器"""
         if not self._running:
@@ -169,10 +171,8 @@ class TimeoutManager:
         self._monitor_task = None
         if monitor_task:
             monitor_task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError):
                 await monitor_task
-            except asyncio.CancelledError:
-                pass
 
         # 快照活跃任务并在锁外等待取消，避免与任务清理阶段形成自锁
         async with self._lock:
@@ -188,14 +188,14 @@ class TimeoutManager:
             await asyncio.gather(*timeout_tasks, return_exceptions=True)
 
         logger.info("超时管理器已停止")
-    
-    async def start_timeout(self, 
+
+    async def start_timeout(self,
                           timeout_id: str,
                           level: TimeoutLevel,
-                          task_id: Optional[str] = None,
-                          page_number: Optional[int] = None,
-                          custom_config: Optional[TimeoutConfig] = None,
-                          metadata: Optional[Dict[str, Any]] = None) -> TimeoutContext:
+                          task_id: str | None = None,
+                          page_number: int | None = None,
+                          custom_config: TimeoutConfig | None = None,
+                          metadata: dict[str, Any] | None = None) -> TimeoutContext:
         """
         开始一个超时监控
         :param timeout_id: 超时ID
@@ -220,7 +220,7 @@ class TimeoutManager:
                 default_config = self._default_configs[level]
             # 为每个上下文复制一份默认配置，避免后续修改影响全局默认值
             config = replace(self._default_configs[level])
-        
+
         context = TimeoutContext(
             timeout_id=timeout_id,
             level=level,
@@ -230,24 +230,24 @@ class TimeoutManager:
             page_number=page_number,
             metadata=metadata or {}
         )
-        
+
         async with self._lock:
             # 如果已存在相同ID的超时，先取消它
             if timeout_id in self._active_timeouts:
                 await self._cancel_timeout_internal(timeout_id)
-            
+
             self._active_timeouts[timeout_id] = context
             self._stats['active_timeouts'] += 1
             self._stats['total_timeouts'] += 1
-            
+
             # 创建超时监控任务
             timeout_task = asyncio.create_task(
                 self._handle_timeout(context)
             )
             self._timeout_tasks[timeout_id] = timeout_task
-        
+
         return context
-    
+
     async def cancel_timeout(self, timeout_id: str) -> bool:
         """
         取消超时监控
@@ -256,7 +256,7 @@ class TimeoutManager:
         """
         async with self._lock:
             return await self._cancel_timeout_internal(timeout_id)
-    
+
     async def stop_timeout(self, timeout_id: str) -> bool:
         """
         停止超时监控（别名方法，与cancel_timeout相同）
@@ -264,23 +264,23 @@ class TimeoutManager:
         :return: 是否成功停止
         """
         return await self.cancel_timeout(timeout_id)
-    
+
     async def _cancel_timeout_internal(self, timeout_id: str) -> bool:
         """内部取消超时方法（需要持有锁）"""
         if timeout_id not in self._active_timeouts:
             return False
-        
+
         # 取消超时任务
         if timeout_id in self._timeout_tasks:
             self._timeout_tasks[timeout_id].cancel()
             del self._timeout_tasks[timeout_id]
-        
+
         # 移除超时上下文
         del self._active_timeouts[timeout_id]
         self._stats['active_timeouts'] -= 1
-        
+
         return True
-    
+
     async def extend_timeout(self, timeout_id: str, additional_seconds: float) -> bool:
         """
         延长超时时间
@@ -291,14 +291,14 @@ class TimeoutManager:
         async with self._lock:
             if timeout_id not in self._active_timeouts:
                 return False
-            
+
             context = self._active_timeouts[timeout_id]
             context.config.timeout_seconds += additional_seconds
-            
+
             logger.info(f"延长超时时间: {timeout_id} (+{additional_seconds}s)")
             return True
-    
-    async def get_timeout_status(self, timeout_id: str) -> Optional[Dict[str, Any]]:
+
+    async def get_timeout_status(self, timeout_id: str) -> dict[str, Any] | None:
         """
         获取超时状态
         :param timeout_id: 超时ID
@@ -310,8 +310,8 @@ class TimeoutManager:
                 return None
 
             return self._build_timeout_status(timeout_id, context)
-    
-    async def get_all_timeouts(self) -> List[Dict[str, Any]]:
+
+    async def get_all_timeouts(self) -> list[dict[str, Any]]:
         """获取所有活跃超时的状态"""
         async with self._lock:
             return [
@@ -319,7 +319,7 @@ class TimeoutManager:
                 for timeout_id, context in self._active_timeouts.items()
             ]
 
-    def _build_timeout_status(self, timeout_id: str, context: TimeoutContext) -> Dict[str, Any]:
+    def _build_timeout_status(self, timeout_id: str, context: TimeoutContext) -> dict[str, Any]:
         """构建超时状态快照，调用方负责处理并发访问边界。"""
         return {
             'timeout_id': timeout_id,
@@ -336,7 +336,7 @@ class TimeoutManager:
             'page_number': context.page_number,
             'metadata': context.metadata,
         }
-    
+
     async def _handle_timeout(self, context: TimeoutContext):
         """处理单个超时监控"""
         try:
@@ -344,14 +344,14 @@ class TimeoutManager:
                 # 检查间隔
                 check_interval = min(5.0, context.config.timeout_seconds * 0.1)
                 await asyncio.sleep(check_interval)
-                
+
                 # 检查是否需要发送预警
-                if (not context.warning_sent and 
-                    context.is_warning_threshold_reached and 
+                if (not context.warning_sent and
+                    context.is_warning_threshold_reached and
                     not context.is_timeout):
                     await self._send_timeout_warning(context)
                     context.warning_sent = True
-                
+
                 # 检查是否超时
                 if context.is_timeout:
                     should_continue = await self._handle_timeout_action(context)
@@ -372,7 +372,7 @@ class TimeoutManager:
                     self._stats['active_timeouts'] -= 1
                 if context.timeout_id in self._timeout_tasks:
                     del self._timeout_tasks[context.timeout_id]
-    
+
     async def _send_timeout_warning(self, context: TimeoutContext):
         """发送超时预警"""
         try:
@@ -386,33 +386,33 @@ class TimeoutManager:
                 'remaining_time': context.remaining_time,
                 'progress_ratio': context.progress_ratio,
                 'message': f"{context.level.value}即将超时",
-                'timestamp': datetime.now(timezone.utc).isoformat()
+                'timestamp': datetime.now(UTC).isoformat()
             }
-            
+
             # 通过WebSocket发送预警
             if self.websocket_manager and context.task_id:
                 await self.websocket_manager.send_to_task_subscribers(
                     context.task_id, warning_message
                 )
-            
+
             # 调用自定义回调
             if context.config.callback:
                 try:
                     await context.config.callback(context, 'warning')
                 except Exception as e:
                     logger.error(f"超时预警回调异常: {e}")
-            
+
             self._stats['warnings_sent'] += 1
             logger.warning(f"发送超时预警: {context.timeout_id} ({context.level.value})")
-            
+
         except Exception as e:
             logger.error(f"发送超时预警失败 {context.timeout_id}: {e}")
-    
+
     async def _handle_timeout_action(self, context: TimeoutContext):
         """处理超时动作"""
         try:
             self._stats['timeouts_by_level'][context.level.value] += 1
-            
+
             should_continue = False
 
             if context.config.action == TimeoutAction.RETRY:
@@ -432,20 +432,20 @@ class TimeoutManager:
                     logger.error(f"超时处理回调异常: {e}")
 
             return should_continue
-                    
+
         except Exception as e:
             logger.error(f"处理超时动作失败 {context.timeout_id}: {e}")
-    
+
     async def _handle_timeout_retry(self, context: TimeoutContext) -> bool:
         """处理超时重试"""
         if context.retry_count >= context.config.max_retries:
             logger.error(f"超时重试次数已达上限: {context.timeout_id}")
             await self._handle_timeout_cancellation(context)
             return False
-        
+
         context.retry_count += 1
         self._stats['retries_performed'] += 1
-        
+
         # 发送重试通知
         retry_message = {
             'type': 'timeout_retry',
@@ -456,14 +456,14 @@ class TimeoutManager:
             'retry_count': context.retry_count,
             'max_retries': context.config.max_retries,
             'message': f"{context.level.value}超时，正在重试",
-            'timestamp': datetime.now(timezone.utc).isoformat()
+            'timestamp': datetime.now(UTC).isoformat()
         }
-        
+
         if self.websocket_manager and context.task_id:
             await self.websocket_manager.send_to_task_subscribers(
                 context.task_id, retry_message
             )
-        
+
         # 等待重试延迟
         if context.config.retry_delay > 0:
             await asyncio.sleep(context.config.retry_delay)
@@ -473,7 +473,7 @@ class TimeoutManager:
         context.warning_sent = False
         logger.info(f"执行超时重试: {context.timeout_id} (第{context.retry_count}次)")
         return True
-    
+
     async def _handle_timeout_warning_only(self, context: TimeoutContext):
         """处理仅警告的超时"""
         warning_message = {
@@ -485,20 +485,20 @@ class TimeoutManager:
             'elapsed_time': context.elapsed_time,
             'timeout_seconds': context.config.timeout_seconds,
             'message': f"{context.level.value}已超时，但继续执行",
-            'timestamp': datetime.now(timezone.utc).isoformat()
+            'timestamp': datetime.now(UTC).isoformat()
         }
-        
+
         if self.websocket_manager and context.task_id:
             await self.websocket_manager.send_to_task_subscribers(
                 context.task_id, warning_message
             )
-        
+
         logger.warning(f"超时但继续执行: {context.timeout_id} ({context.level.value})")
-    
+
     async def _handle_timeout_cancellation(self, context: TimeoutContext):
         """处理超时取消"""
         self._stats['cancellations'] += 1
-        
+
         cancellation_message = {
             'type': 'timeout_cancellation',
             'timeout_id': context.timeout_id,
@@ -508,16 +508,16 @@ class TimeoutManager:
             'elapsed_time': context.elapsed_time,
             'timeout_seconds': context.config.timeout_seconds,
             'message': f"{context.level.value}超时，操作已取消",
-            'timestamp': datetime.now(timezone.utc).isoformat()
+            'timestamp': datetime.now(UTC).isoformat()
         }
-        
+
         if self.websocket_manager and context.task_id:
             await self.websocket_manager.send_to_task_subscribers(
                 context.task_id, cancellation_message
             )
-        
+
         logger.error(f"超时取消操作: {context.timeout_id} ({context.level.value})")
-    
+
     async def _handle_timeout_escalation(self, context: TimeoutContext):
         """处理超时升级"""
         escalation_message = {
@@ -529,47 +529,47 @@ class TimeoutManager:
             'elapsed_time': context.elapsed_time,
             'timeout_seconds': context.config.timeout_seconds,
             'message': f"{context.level.value}超时，需要人工干预",
-            'timestamp': datetime.now(timezone.utc).isoformat()
+            'timestamp': datetime.now(UTC).isoformat()
         }
-        
+
         if self.websocket_manager and context.task_id:
             await self.websocket_manager.send_to_task_subscribers(
                 context.task_id, escalation_message
             )
-        
+
         logger.critical(f"超时升级处理: {context.timeout_id} ({context.level.value})")
-    
+
     async def _monitor_timeouts(self):
         """监控所有超时的后台任务"""
         logger.info("超时监控循环已启动")
-        
+
         while self._running:
             try:
                 await asyncio.sleep(10)  # 每10秒检查一次
-                
+
                 # 清理已完成的超时任务
                 async with self._lock:
                     completed_timeouts = []
                     for timeout_id, task in self._timeout_tasks.items():
                         if task.done():
                             completed_timeouts.append(timeout_id)
-                    
+
                     for timeout_id in completed_timeouts:
                         if timeout_id in self._timeout_tasks:
                             del self._timeout_tasks[timeout_id]
                         if timeout_id in self._active_timeouts:
                             del self._active_timeouts[timeout_id]
                             self._stats['active_timeouts'] -= 1
-                
+
                 # 记录监控状态
-                active_count = len(self._active_timeouts)
+                self._stats['active_timeouts'] = len(self._active_timeouts)
 
             except asyncio.CancelledError:
                 break
             except Exception as e:
                 logger.error(f"超时监控循环异常: {e}")
-    
-    def get_stats(self) -> Dict[str, Any]:
+
+    def get_stats(self) -> dict[str, Any]:
         """获取超时管理器统计信息"""
         return {
             'running': self._running,
@@ -589,18 +589,18 @@ class TimeoutManager:
                 for level, config in self._default_configs.items()
             }
         }
-    
-    async def get_statistics(self) -> Dict[str, Any]:
+
+    async def get_statistics(self) -> dict[str, Any]:
         """获取超时管理器统计信息（别名方法）"""
         return self.get_stats()
-    
+
     def update_default_config(self, level: TimeoutLevel, config: TimeoutConfig):
         """更新默认超时配置"""
         self._default_configs[level] = config
         logger.info(f"更新默认超时配置: {level.value}")
 
 # 全局超时管理器实例
-timeout_manager: Optional[TimeoutManager] = None
+timeout_manager: TimeoutManager | None = None
 
 async def init_timeout_manager(runtime_config, websocket_manager=None):
     """

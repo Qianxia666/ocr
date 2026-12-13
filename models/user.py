@@ -1,13 +1,73 @@
-from core import aiosqlite_compat as aiosqlite
-from datetime import datetime, timezone, timedelta
-from typing import Optional, Dict, Any, List
 import asyncio
+import hashlib
 import logging
-import uuid
 import secrets
-from core.password_hashing import hash_password as _hash_password, verify_password as _verify_password
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from core import aiosqlite_compat as aiosqlite
+from core.password_hashing import hash_password as _hash_password
+from core.password_hashing import verify_password as _verify_password
 
 logger = logging.getLogger(__name__)
+
+# 会话有效期（天）。Cookie 与服务端 session_expires_at 统一以此为准。
+SESSION_TTL_DAYS = 7
+
+
+def hash_session_token(token: str) -> str:
+    """计算 Session Token 的入库摘要。
+
+    明文 token 只允许存在于 Cookie 与内存中；数据库仅保存 SHA-256 十六进制摘要，
+    这样即使数据库/备份泄漏，攻击者也无法直接复用会话。
+    """
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _session_expiry_iso(days: int = SESSION_TTL_DAYS) -> str:
+    """生成 session 过期时间（UTC ISO8601）。"""
+    return (datetime.now(UTC) + timedelta(days=days)).isoformat()
+
+
+def _parse_expiry_utc(value: Any) -> datetime | None:
+    """把数据库中的过期时间解析为带时区（UTC）的 ``datetime``。
+
+    - ``None`` / 空串：返回 ``None``，表示「无过期时间」；
+    - 朴素时间（SQLite ``datetime('now','+7 days')`` 产物、历史迁移数据、人工
+      SQL 写入）：按 UTC 解释。生产代码统一用 ``datetime.now(UTC)``（aware），
+      与朴素值比较会抛 ``TypeError: can't compare offset-naive and offset-aware``；
+    - 格式非法：抛 ``ValueError``，由调用方决定 fail-open / fail-closed。
+    """
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    expires_at = (
+        value
+        if isinstance(value, datetime)
+        else datetime.fromisoformat(str(value).strip().replace(" ", "T"))
+    )
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=UTC)
+    return expires_at
+
+
+def _session_is_expired(value: Any) -> bool:
+    """判断 session_expires_at 是否已过期。
+
+    - None / 空值：视为历史遗留会话（迁移前写入，无过期字段），交由调用方走升级路径；
+    - 无法解析：按已过期处理（fail-closed）；
+    - 同时兼容 SQLite ``datetime('now','+7 days')`` 产生的朴素 UTC 字符串。
+    """
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return False
+    try:
+        expires_at = _parse_expiry_utc(value)
+    except (TypeError, ValueError):
+        logger.warning("无法解析 session_expires_at=%r，按已过期处理", value)
+        return True
+    if expires_at is None:
+        return False
+    return expires_at <= datetime.now(UTC)
 
 
 class UserModel:
@@ -33,13 +93,15 @@ class UserModel:
                          password: str,
                          is_admin: bool = False,
                          total_pages: int = 0,
-                         auto_first_admin: bool = False) -> Optional[str]:
+                         auto_first_admin: bool = False) -> str | None:
         """创建新用户，返回用户ID"""
         try:
             user_id = str(uuid.uuid4())
             # 密码哈希属于 CPU 密集操作，放到线程池避免阻塞事件循环
             password_hash = await asyncio.to_thread(self.hash_password, password)
-            session_token = secrets.token_urlsafe(32)
+            # 明文 token 不落库：仅保存摘要（该 token 不会下发给客户端，等价于「无活跃会话」占位）
+            session_token_hash = hash_session_token(secrets.token_urlsafe(32))
+            session_expires_at = _session_expiry_iso()
 
             async with self.db_manager.get_connection() as db:
                 effective_is_admin = bool(is_admin)
@@ -54,8 +116,8 @@ class UserModel:
                 await db.execute("""
                     INSERT INTO users (
                         id, username, password_hash, is_admin, total_pages, used_pages,
-                        created_at, last_login, session_token
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        created_at, last_login, session_token, session_expires_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, (
                     user_id,
                     username,
@@ -63,9 +125,10 @@ class UserModel:
                     1 if effective_is_admin else 0,
                     effective_total_pages,
                     0,
-                    datetime.now(timezone.utc).isoformat(),
-                    datetime.now(timezone.utc).isoformat(),
-                    session_token
+                    datetime.now(UTC).isoformat(),
+                    datetime.now(UTC).isoformat(),
+                    session_token_hash,
+                    session_expires_at
                 ))
                 await db.commit()
                 logger.info(f"用户 {username} ({user_id[:8]}...) 创建成功 (管理员: {effective_is_admin})")
@@ -74,7 +137,7 @@ class UserModel:
             logger.error(f"创建用户失败 {username}: {e}")
             return None
 
-    async def authenticate(self, username: str, password: str) -> Optional[Dict[str, Any]]:
+    async def authenticate(self, username: str, password: str) -> dict[str, Any] | None:
         """验证用户名和密码，返回用户信息"""
         try:
             user = await self.get_user_by_username(username)
@@ -95,7 +158,7 @@ class UserModel:
             logger.error(f"用户认证失败 {username}: {e}")
             return None
 
-    async def get_user(self, user_id: str) -> Optional[Dict[str, Any]]:
+    async def get_user(self, user_id: str) -> dict[str, Any] | None:
         """根据ID获取用户信息"""
         try:
             async with self.db_manager.get_connection() as db:
@@ -115,26 +178,71 @@ class UserModel:
             logger.error(f"获取用户失败 {user_id}: {e}")
             return None
 
-    async def get_user_by_session(self, session_token: str) -> Optional[Dict[str, Any]]:
-        """根据Session Token获取用户信息"""
+    async def get_user_by_session(self, session_token: str) -> dict[str, Any] | None:
+        """根据Session Token获取用户信息（按 SHA-256 摘要查询，并校验过期）
+
+        兼容路径：迁移前写入数据库的是明文 token。先按摘要查，未命中再用明文查一次；
+        命中即立刻把该行升级为摘要存储，并补一个有效期，避免历史会话无限期有效。
+        """
+        if not session_token:
+            return None
+
+        token_hash = hash_session_token(session_token)
         try:
             async with self.db_manager.get_connection() as db:
                 db.row_factory = aiosqlite.Row
                 async with db.execute("""
                     SELECT * FROM users WHERE session_token = ?
-                """, (session_token,)) as cursor:
+                """, (token_hash,)) as cursor:
                     row = await cursor.fetchone()
-                    if row:
-                        user = dict(row)
-                        user['is_admin'] = bool(user['is_admin'])
-                        user['is_disabled'] = bool(user.get('is_disabled', 0))
-                        return user
+
+                legacy_upgraded = False
+                if row is None:
+                    # 兼容历史明文 token（仅此一处允许明文比对，命中后立即转哈希）
+                    async with db.execute("""
+                        SELECT * FROM users WHERE session_token = ?
+                    """, (session_token,)) as cursor:
+                        row = await cursor.fetchone()
+                    if row is not None:
+                        legacy_upgraded = True
+                        await db.execute("""
+                            UPDATE users
+                            SET session_token = ?,
+                                session_expires_at = COALESCE(session_expires_at, ?)
+                            WHERE id = ?
+                        """, (token_hash, _session_expiry_iso(), row['id']))
+                        await db.commit()
+                        logger.warning(
+                            "检测到遗留明文 session token，已自动升级为哈希存储 (user=%s...)",
+                            str(row['id'])[:8]
+                        )
+
+                if row is None:
                     return None
+
+                user = dict(row)
+                user['is_admin'] = bool(user['is_admin'])
+                user['is_disabled'] = bool(user.get('is_disabled', 0))
+                if legacy_upgraded:
+                    user['session_token'] = token_hash
+                    user['session_expires_at'] = user.get('session_expires_at') or _session_expiry_iso()
+
+                # 过期会话：清空该行 token/过期时间并视为未登录
+                if _session_is_expired(user.get('session_expires_at')):
+                    await db.execute("""
+                        UPDATE users SET session_token = NULL, session_expires_at = NULL
+                        WHERE id = ?
+                    """, (user['id'],))
+                    await db.commit()
+                    logger.warning("用户 %s... 的 session 已过期，已失效该会话", str(user['id'])[:8])
+                    return None
+
+                return user
         except Exception as e:
             logger.error(f"根据Session获取用户失败: {e}")
             return None
 
-    async def get_user_by_username(self, username: str) -> Optional[Dict[str, Any]]:
+    async def get_user_by_username(self, username: str) -> dict[str, Any] | None:
         """根据用户名获取用户信息"""
         try:
             async with self.db_manager.get_connection() as db:
@@ -159,20 +267,34 @@ class UserModel:
             async with self.db_manager.get_connection() as db:
                 await db.execute("""
                     UPDATE users SET last_login = ? WHERE id = ?
-                """, (datetime.now(timezone.utc).isoformat(), user_id))
+                """, (datetime.now(UTC).isoformat(), user_id))
                 await db.commit()
                 return True
         except Exception as e:
             logger.error(f"更新登录时间失败 {user_id}: {e}")
             return False
 
-    async def update_session_token(self, user_id: str, session_token: Optional[str]) -> bool:
-        """更新用户的Session Token（None 表示清除）"""
+    async def update_session_token(self,
+                                   user_id: str,
+                                   session_token: str | None,
+                                   expires_in_days: int = SESSION_TTL_DAYS) -> bool:
+        """写入/清除用户的Session Token（入参为明文，入库自动转哈希；None 表示清除）"""
         try:
             async with self.db_manager.get_connection() as db:
-                await db.execute("""
-                    UPDATE users SET session_token = ? WHERE id = ?
-                """, (session_token, user_id))
+                if session_token is None:
+                    await db.execute("""
+                        UPDATE users SET session_token = NULL, session_expires_at = NULL
+                        WHERE id = ?
+                    """, (user_id,))
+                else:
+                    await db.execute("""
+                        UPDATE users SET session_token = ?, session_expires_at = ?
+                        WHERE id = ?
+                    """, (
+                        hash_session_token(session_token),
+                        _session_expiry_iso(expires_in_days),
+                        user_id
+                    ))
                 await db.commit()
                 return True
         except Exception as e:
@@ -197,8 +319,53 @@ class UserModel:
             logger.error(f"增加页数失败 {user_id}: {e}")
             return False
 
+    async def consume_pages(self, user_id: str, pages: int) -> bool:
+        """原子预占页数：余额校验与扣减在同一条 UPDATE 内完成。
+
+        语义约定：
+        - 返回 True  == 本次请求已成功占用 ``pages`` 页（rowcount == 1）；
+        - 返回 False == 页数非法 / 用户不存在 / 剩余配额不足（三者均不产生副作用）。
+
+        关键点：条件 ``total_pages - used_pages >= ?`` 交给数据库判定，SQLite 对
+        单条 UPDATE 持有写锁，因此并发请求不会出现「都通过 SELECT 校验、随后一起
+        扣减导致 used_pages > total_pages」的超额窗口，也不需要应用层加锁。
+        """
+        if not isinstance(pages, int) or isinstance(pages, bool) or pages <= 0:
+            logger.warning(
+                "配额预占参数非法 user_id=%s pages=%r reason=invalid_pages", user_id, pages
+            )
+            return False
+        try:
+            async with self.db_manager.get_connection() as db:
+                cursor = await db.execute(
+                    """
+                    UPDATE users
+                    SET used_pages = used_pages + ?
+                    WHERE id = ? AND total_pages - used_pages >= ?
+                    """,
+                    (pages, user_id, pages),
+                )
+                await db.commit()
+                if cursor.rowcount != 1:
+                    logger.warning(
+                        "配额预占失败 user_id=%s pages=%s reason=insufficient_or_missing",
+                        user_id,
+                        pages,
+                    )
+                    return False
+                logger.info("用户 %s 预占 %s 页", user_id, pages)
+                return True
+        except Exception as e:
+            logger.error(f"配额预占异常 {user_id} (pages={pages}): {e}")
+            return False
+
     async def deduct_pages(self, user_id: str, pages: int) -> bool:
-        """扣除用户使用的页数"""
+        """扣除用户使用的页数
+
+        .. deprecated::
+            请改用 :meth:`consume_pages`。本方法名称暗示「无条件扣减」，
+            容易与「先 get_quota 再 deduct」的两步写法配对使用而产生并发超额。
+        """
         if not isinstance(pages, int) or isinstance(pages, bool) or pages <= 0:
             return False
         try:
@@ -244,22 +411,27 @@ class UserModel:
             logger.error(f"返还页数失败 {user_id}: {e}")
             return False
 
-    async def get_quota(self, user_id: str) -> Optional[Dict[str, int]]:
+    async def get_quota(self, user_id: str) -> dict[str, int] | None:
         """获取用户配额信息"""
         try:
-            async with self.db_manager.get_connection() as db:
-                async with db.execute("""
+            async with (
+                self.db_manager.get_connection() as db,
+                db.execute(
+                    """
                     SELECT total_pages, used_pages FROM users WHERE id = ?
-                """, (user_id,)) as cursor:
-                    row = await cursor.fetchone()
-                    if row:
-                        total_pages, used_pages = row
-                        return {
-                            'total_pages': total_pages,
-                            'used_pages': used_pages,
-                            'remaining_pages': total_pages - used_pages
-                        }
-                    return None
+                    """,
+                    (user_id,),
+                ) as cursor,
+            ):
+                row = await cursor.fetchone()
+                if row:
+                    total_pages, used_pages = row
+                    return {
+                        'total_pages': total_pages,
+                        'used_pages': used_pages,
+                        'remaining_pages': total_pages - used_pages
+                    }
+                return None
         except Exception as e:
             logger.error(f"获取配额失败 {user_id}: {e}")
             return None
@@ -284,7 +456,7 @@ class UserModel:
             logger.error(f"设置配额失败 {user_id}: {e}")
             return False
 
-    async def get_all_users(self, limit: int = 100, offset: int = 0, search: Optional[str] = None) -> List[Dict[str, Any]]:
+    async def get_all_users(self, limit: int = 100, offset: int = 0, search: str | None = None) -> list[dict[str, Any]]:
         """获取所有用户列表，支持搜索"""
         try:
             async with self.db_manager.get_connection() as db:
@@ -327,7 +499,7 @@ class UserModel:
             logger.error(f"获取用户列表失败: {e}")
             return []
 
-    async def count_users(self, search: Optional[str] = None) -> int:
+    async def count_users(self, search: str | None = None) -> int:
         """统计用户总数，支持搜索过滤"""
         try:
             async with self.db_manager.get_connection() as db:
@@ -348,25 +520,41 @@ class UserModel:
             return 0
 
     async def disable_user(self, user_id: str) -> bool:
-        """禁用用户"""
+        """禁用用户。
+
+        Returns:
+            bool: True 表示已禁用；False 表示数据库错误（可重试）。
+
+        Raises:
+            LookupError: 目标用户不存在（调用方应映射为 404，而不是 500）。
+        """
         try:
             async with self.db_manager.get_connection() as db:
                 cursor = await db.execute("""
                     UPDATE users
-                    SET is_disabled = 1, session_token = NULL
+                    SET is_disabled = 1, session_token = NULL, session_expires_at = NULL
                     WHERE id = ?
                 """, (user_id,))
                 await db.commit()
                 if cursor.rowcount != 1:
-                    return False
+                    raise LookupError(f"user not found: {user_id}")
                 logger.info(f"用户 {user_id} 已被禁用")
                 return True
+        except LookupError:
+            raise
         except Exception as e:
             logger.error(f"禁用用户失败 {user_id}: {e}")
             return False
 
     async def enable_user(self, user_id: str) -> bool:
-        """启用用户"""
+        """启用用户。
+
+        Returns:
+            bool: True 表示已启用；False 表示数据库错误（可重试）。
+
+        Raises:
+            LookupError: 目标用户不存在（调用方应映射为 404，而不是 500）。
+        """
         try:
             async with self.db_manager.get_connection() as db:
                 cursor = await db.execute("""
@@ -374,9 +562,11 @@ class UserModel:
                 """, (user_id,))
                 await db.commit()
                 if cursor.rowcount != 1:
-                    return False
+                    raise LookupError(f"user not found: {user_id}")
                 logger.info(f"用户 {user_id} 已被启用")
                 return True
+        except LookupError:
+            raise
         except Exception as e:
             logger.error(f"启用用户失败 {user_id}: {e}")
             return False
@@ -408,8 +598,8 @@ class RedemptionCodeModel:
                          created_by: str,
                          pages: int,
                          max_uses: int = 1,
-                         expires_days: Optional[int] = None,
-                         description: Optional[str] = None) -> Optional[str]:
+                         expires_days: int | None = None,
+                         description: str | None = None) -> str | None:
         """创建兑换码"""
         if not isinstance(pages, int) or isinstance(pages, bool) or pages <= 0:
             return None
@@ -425,7 +615,7 @@ class RedemptionCodeModel:
             code = self.generate_code()
             expires_at = None
             if expires_days:
-                expires_at = (datetime.now(timezone.utc) + timedelta(days=expires_days)).isoformat()
+                expires_at = (datetime.now(UTC) + timedelta(days=expires_days)).isoformat()
 
             async with self.db_manager.get_connection() as db:
                 await db.execute("""
@@ -439,7 +629,7 @@ class RedemptionCodeModel:
                     max_uses,
                     0,
                     created_by,
-                    datetime.now(timezone.utc).isoformat(),
+                    datetime.now(UTC).isoformat(),
                     expires_at,
                     1,
                     description
@@ -452,7 +642,7 @@ class RedemptionCodeModel:
             logger.error(f"创建兑换码失败: {e}\n{traceback.format_exc()}")
             return None
 
-    async def get_code(self, code: str) -> Optional[Dict[str, Any]]:
+    async def get_code(self, code: str) -> dict[str, Any] | None:
         """获取兑换码信息"""
         try:
             async with self.db_manager.get_connection() as db:
@@ -483,16 +673,21 @@ class RedemptionCodeModel:
         if code_info['used_count'] >= code_info['max_uses']:
             return False, "兑换码已达到最大使用次数"
 
-        if code_info['expires_at']:
-            expires_at = datetime.fromisoformat(code_info['expires_at'])
-            if datetime.now(timezone.utc) > expires_at:
+        raw_expires_at = code_info['expires_at']
+        if raw_expires_at:
+            try:
+                expires_at = _parse_expiry_utc(raw_expires_at)
+            except (TypeError, ValueError):
+                logger.warning(f"兑换码 {code} 的 expires_at 非法: {raw_expires_at!r}，按已过期处理")
+                return False, "兑换码已过期"
+            if expires_at is not None and datetime.now(UTC) > expires_at:
                 return False, "兑换码已过期"
 
         return True, "有效"
 
     async def use_code(self, code: str, user_id: str) -> tuple[bool, str, int]:
         """Consume a code and grant pages in one serialized transaction."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         try:
             async with self.db_manager.get_connection() as db:
                 await db.execute("BEGIN IMMEDIATE")
@@ -518,10 +713,13 @@ class RedemptionCodeModel:
                     await db.rollback()
                     return False, "兑换码已达到最大使用次数", 0
                 if expires_at:
-                    expiry = datetime.fromisoformat(expires_at)
-                    if expiry.tzinfo is None:
-                        expiry = expiry.replace(tzinfo=timezone.utc)
-                    if now > expiry:
+                    try:
+                        expiry = _parse_expiry_utc(expires_at)
+                    except (TypeError, ValueError):
+                        logger.warning(f"兑换码 {code} 的 expires_at 非法: {expires_at!r}，按已过期处理")
+                        await db.rollback()
+                        return False, "兑换码已过期", 0
+                    if expiry is not None and now > expiry:
                         await db.rollback()
                         return False, "兑换码已过期", 0
 
@@ -565,8 +763,10 @@ class RedemptionCodeModel:
                 logger.info("用户 %s 兑换码 %s 成功,获得 %s 页", user_id, code, pages)
                 return True, "兑换成功", pages
         except Exception as e:
+            # 详细原因只进日志：异常文本可能含 SQL / 表结构 / 文件路径，
+            # 回吐给终端用户即信息泄漏（P1）。
             logger.error(f"使用兑换码失败 {code}: {e}")
-            return False, f"兑换失败: {str(e)}", 0
+            return False, "兑换失败，请稍后重试", 0
 
     async def deactivate_code(self, code: str) -> bool:
         """禁用兑换码"""
@@ -602,7 +802,13 @@ class RedemptionCodeModel:
             logger.error(f"激活兑换码失败 {code}: {e}")
             return False
 
-    async def get_all_codes(self, created_by: Optional[str] = None, limit: int = 100, offset: int = 0, search: Optional[str] = None) -> List[Dict[str, Any]]:
+    async def get_all_codes(
+        self,
+        created_by: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+        search: str | None = None,
+    ) -> list[dict[str, Any]]:
         """获取所有兑换码列表，支持搜索"""
         try:
             async with self.db_manager.get_connection() as db:
@@ -647,7 +853,7 @@ class RedemptionCodeModel:
             logger.error(f"获取兑换码列表失败: {e}")
             return []
 
-    async def count_codes(self, search: Optional[str] = None) -> int:
+    async def count_codes(self, search: str | None = None) -> int:
         """统计兑换码总数，支持搜索过滤"""
         try:
             async with self.db_manager.get_connection() as db:
@@ -667,7 +873,12 @@ class RedemptionCodeModel:
             logger.error(f"统计兑换码数失败: {e}")
             return 0
 
-    async def get_redemption_history(self, user_id: Optional[str] = None, code: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
+    async def get_redemption_history(
+        self,
+        user_id: str | None = None,
+        code: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
         """获取兑换历史"""
         try:
             async with self.db_manager.get_connection() as db:
@@ -701,7 +912,11 @@ class RedemptionCodeModel:
             logger.error(f"获取兑换历史失败: {e}")
             return []
 
-    async def get_redemption_history_with_users(self, code: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
+    async def get_redemption_history_with_users(
+        self,
+        code: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
         """获取兑换历史（包含用户信息）"""
         try:
             async with self.db_manager.get_connection() as db:
@@ -750,8 +965,8 @@ class RegistrationTokenModel:
     async def create_token(self,
                           created_by: str,
                           max_uses: int = 1,
-                          expires_days: Optional[int] = None,
-                          description: Optional[str] = None) -> Optional[str]:
+                          expires_days: int | None = None,
+                          description: str | None = None) -> str | None:
         """创建注册令牌"""
         if not isinstance(max_uses, int) or isinstance(max_uses, bool) or max_uses <= 0:
             return None
@@ -765,7 +980,7 @@ class RegistrationTokenModel:
             token = self.generate_token()
             expires_at = None
             if expires_days:
-                expires_at = (datetime.now(timezone.utc) + timedelta(days=expires_days)).isoformat()
+                expires_at = (datetime.now(UTC) + timedelta(days=expires_days)).isoformat()
 
             async with self.db_manager.get_connection() as db:
                 await db.execute("""
@@ -778,7 +993,7 @@ class RegistrationTokenModel:
                     max_uses,
                     0,
                     created_by,
-                    datetime.now(timezone.utc).isoformat(),
+                    datetime.now(UTC).isoformat(),
                     expires_at,
                     1,
                     description
@@ -790,7 +1005,7 @@ class RegistrationTokenModel:
             logger.error(f"创建注册令牌失败: {e}")
             return None
 
-    async def get_token(self, token: str) -> Optional[Dict[str, Any]]:
+    async def get_token(self, token: str) -> dict[str, Any] | None:
         """获取注册令牌信息"""
         try:
             async with self.db_manager.get_connection() as db:
@@ -823,16 +1038,21 @@ class RegistrationTokenModel:
             await self.deactivate_token(token)
             return False, "注册令牌已达到最大使用次数"
 
-        if token_info['expires_at']:
-            expires_at = datetime.fromisoformat(token_info['expires_at'])
-            if datetime.now(timezone.utc) > expires_at:
+        raw_expires_at = token_info['expires_at']
+        if raw_expires_at:
+            try:
+                expires_at = _parse_expiry_utc(raw_expires_at)
+            except (TypeError, ValueError):
+                logger.warning(f"注册令牌的 expires_at 非法: {raw_expires_at!r}，按已过期处理")
+                return False, "注册令牌已过期"
+            if expires_at is not None and datetime.now(UTC) > expires_at:
                 return False, "注册令牌已过期"
 
         return True, "有效"
 
     async def use_token(self, token: str, user_id: str, username: str) -> tuple[bool, str]:
         """Consume a registration token in one serialized transaction."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         try:
             async with self.db_manager.get_connection() as db:
                 await db.execute("BEGIN IMMEDIATE")
@@ -853,10 +1073,13 @@ class RegistrationTokenModel:
                     await db.rollback()
                     return False, "注册令牌已达到最大使用次数或已禁用"
                 if expires_at:
-                    expiry = datetime.fromisoformat(expires_at)
-                    if expiry.tzinfo is None:
-                        expiry = expiry.replace(tzinfo=timezone.utc)
-                    if now > expiry:
+                    try:
+                        expiry = _parse_expiry_utc(expires_at)
+                    except (TypeError, ValueError):
+                        logger.warning(f"注册令牌的 expires_at 非法: {expires_at!r}，按已过期处理")
+                        await db.rollback()
+                        return False, "注册令牌已过期"
+                    if expiry is not None and now > expiry:
                         await db.rollback()
                         return False, "注册令牌已过期"
 
@@ -882,11 +1105,17 @@ class RegistrationTokenModel:
                     (user_id, token, username, user_id, now.isoformat()),
                 )
                 await db.commit()
-                logger.info("注册令牌使用成功: user=%s, token=%s", username, token)
+                # 注册令牌等同凭据：日志只留可关联的前缀，不写完整值。
+                logger.info(
+                    "注册令牌使用成功: user=%s, token_prefix=%s...",
+                    username,
+                    token[:6],
+                )
                 return True, "使用成功"
         except Exception as e:
+            # 同上：异常文本只进日志，不回吐终端用户（P1）。
             logger.error(f"使用注册令牌失败: {e}")
-            return False, f"使用失败: {str(e)}"
+            return False, "使用失败，请稍后重试"
 
     async def deactivate_token(self, token: str) -> bool:
         """禁用注册令牌"""
@@ -922,7 +1151,13 @@ class RegistrationTokenModel:
             logger.error(f"激活注册令牌失败: {e}")
             return False
 
-    async def get_all_tokens(self, created_by: Optional[str] = None, limit: int = 100, offset: int = 0, search: Optional[str] = None) -> List[Dict[str, Any]]:
+    async def get_all_tokens(
+        self,
+        created_by: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+        search: str | None = None,
+    ) -> list[dict[str, Any]]:
         """获取所有注册令牌列表，支持搜索"""
         try:
             async with self.db_manager.get_connection() as db:
@@ -967,7 +1202,7 @@ class RegistrationTokenModel:
             logger.error(f"获取注册令牌列表失败: {e}")
             return []
 
-    async def count_tokens(self, search: Optional[str] = None) -> int:
+    async def count_tokens(self, search: str | None = None) -> int:
         """统计注册令牌总数，支持搜索过滤"""
         try:
             async with self.db_manager.get_connection() as db:

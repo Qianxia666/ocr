@@ -16,7 +16,10 @@ services:
       - API_BASE_URL=${API_BASE_URL:-https://api.openai.com}
       - OPENAI_API_KEY=${OPENAI_API_KEY}
       - MODEL=${MODEL:-gpt-4o}
-      - PASSWORD=${PASSWORD:-pwd}
+      # PASSWORD 必须显式提供（.env 或 shell 环境变量）。
+      # 未设置或留空时 docker compose 会在变量插值阶段直接报错退出，
+      # 不会回退到任何默认值（旧版本曾回退为 pwd）。
+      - PASSWORD=${PASSWORD:?PASSWORD must be set in .env or shell environment}
 
       # 服务端口配置
       - PORT=${PORT:-54188}
@@ -35,11 +38,12 @@ services:
       - MAX_PDF_PAGES=${MAX_PDF_PAGES:-500}
       - CORS_ORIGINS=${CORS_ORIGINS:-}
       - TRUST_PROXY_HEADERS=${TRUST_PROXY_HEADERS:-false}
+      # 默认 false 只适配 README 的本地 HTTP 快速上手；启用 HTTPS 后必须改为 true。
       - SESSION_COOKIE_SECURE=${SESSION_COOKIE_SECURE:-false}
 
       # 前端配置
       - FAVICON_URL=${FAVICON_URL:-/static/favicon.ico}
-      - TITLE=${TITLE:-呱呱的oai图转文}
+      - TITLE=${TITLE:-智能图文识别服务}
       - BACK_URL=${BACK_URL:-}
 
       # 数据库路径配置
@@ -48,6 +52,9 @@ services:
       - CHECKPOINT_DIR=/app/data/checkpoints
 
     # 数据卷映射
+    # 容器以 UID/GID 10001（appuser）非 root 运行，宿主机目录需归属同一 UID，否则写库会 Permission denied：
+    #   Linux: sudo mkdir -p ./data && sudo chown -R 10001:10001 ./data
+    #   Windows/macOS（Docker Desktop）: 文件共享默认自动映射，通常无需额外操作
     volumes:
       # 持久化数据库文件
       - ./data:/app/data

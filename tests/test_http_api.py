@@ -102,7 +102,9 @@ def test_admin_user_management(client):
     assert client.post(f"/api/admin/users/{target_id}/enable").status_code == 200
 
     missing = client.post(f"/api/admin/users/{uuid.uuid4()}/disable")
-    assert missing.status_code in (404, 500)
+    # QC-19：不存在的用户必须是 404（原先 500 属于把「未找到」当「服务端故障」）
+    assert missing.status_code == 404, missing.text
+    assert client.post(f"/api/admin/users/{uuid.uuid4()}/enable").status_code == 404
 
 
 def _seed_task(sqlite_path: str, task_id: str, user_id: str, file_name: str, content: str) -> None:

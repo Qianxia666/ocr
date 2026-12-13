@@ -23,6 +23,7 @@
 - [项目结构](#项目结构)
 - [开发与测试](#开发与测试)
 - [常见问题](#常见问题)
+- [安全说明（本轮加固）](#安全说明本轮加固)
 - [许可与致谢](#许可与致谢)
 
 ## 功能特性
@@ -141,8 +142,13 @@ PASSWORD=myocr
 
 - 等号两边不要加空格，值不需要加引号。
 - `PASSWORD` 是**网址前缀**，不是登录密码。填写 `myocr` 后，登录后的主页是 `http://localhost:54188/myocr`；请换成自己容易记住的英文字母和数字。
-- 如果保留 `.env.example` 里的 `PASSWORD=your-password-here`，前缀就会是 `your-password-here`；如果留空或删除这一行，Docker Compose 会默认使用 `pwd`。所以请明确填一个值。
+- `PASSWORD` 是**必填项，没有默认值**：留空、删除这一行或根本没有 `.env` 时，`docker compose up` 会在变量插值阶段直接失败并提示 `PASSWORD must be set in .env or shell environment`，服务不会启动，也不会回退到任何内置默认密码。请明确写一个值。
 - `.env` 保存着 API Key，不要删除、不要上传，也不要提交到 Git。
+- 容器以 **UID 10001 的非 root 用户（appuser）** 运行，`/app/data`、`/app/tmp` 的权限为 `700`（仅属主可读写）。在 Linux 上首次启动前先对齐宿主目录属主，否则写数据库会报 `Permission denied`：
+
+  ```bash
+  mkdir -p data && sudo chown -R 10001:10001 data
+  ```
 
 ### 第 5 步：启动服务
 
@@ -282,7 +288,7 @@ python3 main.py
 python main.py --port 8000
 ```
 
-按 `Ctrl + C` 停止服务。本地运行时同样需要先创建 `.env` 并填写 API 配置；此时 `PASSWORD` 可以留空，登录后直接访问 `http://localhost:54188`。
+按 `Ctrl + C` 停止服务。**本地直接运行不需要事先创建 `.env`**：仓库里只有 `.env.example`，缺省起步时 `PASSWORD` 为空串（`main.py:96`），端口取 `PORT` 或默认 `54188`（`main.py:2641`），监听 `0.0.0.0`（`main.py:2648`），所以启动后可直接访问 `http://localhost:54188`。没有 API 配置只影响 OCR 调用本身，不影响服务启动与探活：实测无 `.env` 启动后 `GET /health` 返回 `200` 与 `{"status":"healthy",...}`，`GET /`、`GET /docs`、`GET /login` 同为 `200`，而未匹配路径返回 `404`。`PASSWORD` 为空只适用于本地直接运行；Docker Compose 部署下 `PASSWORD` 必填（见上文「部署」章节）。
 
 </details>
 
@@ -400,7 +406,7 @@ PDF 任务使用 `/api/async/pdf`，批量任务使用 `/api/async/batch`（表�
 
 复制 `.env.example` 为 `.env` 后按需修改。核心配置如下。
 
-> 表中为代码内置默认值；`.env.example` 是配置模板，其中 `PASSWORD`、`TITLE`、`IMAGE_COMPRESSION_RATIO` 的示例值与默认值不同，请按需修改。
+> 表中为代码内置默认值；`.env.example` 是配置模板，其中 `IMAGE_COMPRESSION_RATIO` 的示例值与默认值不同，请按需修改。`PASSWORD` 在 Docker 部署下为必填（无默认值），见下一张表。
 
 ### 基础配置
 
@@ -409,7 +415,7 @@ PDF 任务使用 `/api/async/pdf`，批量任务使用 `/api/async/batch`（表�
 | `API_BASE_URL` | OpenAI 兼容 API 地址（程序会自动拼接 `/v1/chat/completions`） | `https://api.openai.com` |
 | `OPENAI_API_KEY` | API 密钥 | 无（必填） |
 | `MODEL` | 多模态模型名称 | `gpt-4o` |
-| `PASSWORD` | 可选的 URL 访问前缀，不是登录密码 | 空 |
+| `PASSWORD` | URL 访问前缀，不是登录密码。**Docker 部署时必填**（未设置则 `docker compose up` 直接失败），本地直接运行可留空 | 空（仅本地运行） |
 | `PORT` | 服务监听端口 | `54188` |
 | `HOST_PORT` | Docker Compose 映射到宿主机的端口 | `54188` |
 | `TITLE` | 页面标题 | `智能图文识别服务` |
@@ -445,7 +451,7 @@ PDF 任务使用 `/api/async/pdf`，批量任务使用 `/api/async/batch`（表�
 | `IP_ABUSE_ACCOUNTS_THRESHOLD` | 同一 IP 的账户数阈值 | `3` |
 | `IP_ABUSE_DAYS_WINDOW` | 检测时间窗口（天） | `7` |
 | `TRUST_PROXY_HEADERS` | 是否信任反向代理的 `X-Forwarded-*` 头 | `false` |
-| `SESSION_COOKIE_SECURE` | Session Cookie 仅通过 HTTPS 传输 | `false` |
+| `SESSION_COOKIE_SECURE` | Session Cookie 仅通过 HTTPS 传输 | `false`（对应本地 HTTP 快速上手）；启用 HTTPS 后必须改为 `true` |
 | `CORS_ORIGINS` | 允许的跨域来源，逗号分隔；留空表示 `*` | 空 |
 | `DATABASE_PATH` | SQLite 数据库路径 | `data/tasks.db`（容器内 `/app/data/tasks.db`） |
 | `RECOVERY_DB_PATH` | 任务恢复数据库路径 | `data/recovery.db` |
@@ -469,7 +475,7 @@ PDF 任务使用 `/api/async/pdf`，批量任务使用 `/api/async/batch`（表�
 │   └── recovery_manager.py    # 断点与任务恢复
 ├── models/                    # SQLite 数据模型（用户、任务、兑换码、注册令牌等）
 ├── templates/                 # 登录、工作台与管理后台页面
-├── static/                    # 静态资源
+├── static/                    # 静态资源（vendor/ 内置 Tailwind 运行时）
 ├── tests/                     # pytest 测试
 ├── Dockerfile
 ├── docker-compose.yml
@@ -479,13 +485,25 @@ PDF 任务使用 `/api/async/pdf`，批量任务使用 `/api/async/batch`（表�
 ## 开发与测试
 
 ```bash
-pip install -r requirements.txt
-pip install pytest pytest-asyncio httpx
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements.txt -r requirements-dev.txt
 
-python -m pytest tests/ -q
+python -m pytest -q                # 使用 pytest.ini 中的默认配置
 ```
 
+依赖分两层：`requirements.txt` 是生产运行依赖，`requirements-dev.txt` 只包含 `pytest` / `pytest-asyncio` / `httpx` 等测试依赖，**不要**装进生产镜像。
+
+`httpx` 版本已在 `requirements-dev.txt` 中锁定：`httpx>=0.28` 移除了 `Client(app=...)` 关键字，会导致 `starlette.testclient` 报 `TypeError`，锁版本后测试才能跑通。
+
 测试会使用临时 SQLite 数据库，不会写入 `data/`。修改代码后也可以用 `python -m compileall -q main.py core models tests` 做一次语法检查。
+
+安全基线检查：
+
+```bash
+pip install pip-audit
+pip-audit -r requirements.txt      # 当前应为 No known vulnerabilities found
+```
 
 ## 常见问题
 
@@ -502,7 +520,7 @@ python -m pytest tests/ -q
 在反向代理后部署时，请设置 `TRUST_PROXY_HEADERS=true`，并由代理正确传递 `X-Forwarded-For` / `X-Forwarded-Proto`。使用 HTTPS 时建议同时设置 `SESSION_COOKIE_SECURE=true`。
 
 **页面样式或公式没有加载？**
-页面从 CDN 加载 Tailwind CSS、marked 和 KaTeX。内网或离线环境需要自行下载这些资源并改为本地引用。
+Tailwind CSS 已内置在 `/static/vendor/tailwindcss-3.4.16.min.js`，不依赖外网；marked 与 KaTeX 仍从 jsDelivr 加载（带 SRI 校验）。内网或离线环境需自行下载 marked/KaTeX 到 `static/` 并改为本地引用。
 
 **重启后任务数据会丢失吗？**
 不会，但前提是 `data/` 已持久化挂载。服务会从数据库和检查点恢复未完成任务；无法恢复的任务会标记为失败，并按未处理页数退还配额。
@@ -515,6 +533,48 @@ docker compose up -d --build
 ```
 
 升级前建议先备份 `data/` 目录。
+
+## 安全说明（本轮加固）
+
+以下为本轮已落地的加固点，均为**代码与配置层核对结果**；除特别注明外，**未做浏览器/容器内实测**。
+
+- **XSS 输出消毒**：所有 Markdown / 富文本在写入 `innerHTML` 前统一经 `/static/sanitize.js` 的 `purifyHtml()`（DOMPurify 白名单，放行 HTML + MathML、禁用 `<style>`），纯文本字段经 `escapeHtml()`；DOMPurify 加载失败时降级为转义纯文本，不回落到原始 HTML。**未做浏览器实测。**
+- **WebSocket 握手鉴权**：连接在 `accept()` 之前完成会话校验，未登录以 `4401` 关闭，连接数超限以 `1013` 关闭（`core/routes/ui_websocket_routes.py:237,248`）；**代码核对，未做真实握手实测**。
+- **会话 token 存储**：数据库只保存 token 的 SHA-256 摘要，不存明文，会话有效期 7 天（`models/user.py:14,23`）；**代码核对，未实测**。
+- **上传流式落盘**：上传按 1MB 分块写入临时文件，累计超限立即中断并清理临时文件，不会把整个文件读进内存（`core/routes/task_basic_routes.py:37-45`）；**代码核对，未实测**。
+- **图片像素上限**：解码前按 `IMG_MAX_PIXELS`（默认 5000 万像素）拦截解压炸弹，非法配置回退默认值（`core/image_utils.py:13,18`）；**代码核对，未实测**。
+- **Docker 必填 `PASSWORD`**：`docker-compose.yml:22` 使用 `${PASSWORD:?...}`，未提供时在变量插值阶段直接报错退出，不再回退到默认弱口令；**未执行 `docker compose config` 实测**。
+- **容器非 root 运行**：镜像内创建 UID/GID `10001` 的 `appuser` 并以该用户启动，`/app/tmp`、`/app/data` 权限为 `700`（`Dockerfile:14,20,39`）；**未实际构建镜像验证**。
+- **Origin / Referer 同源校验（S-15，CSRF 纵深防御）**：`main.py:511-626` 注册了 `enforce_same_origin` 中间件，对 `POST/PUT/PATCH/DELETE` 等非安全方法，在进入路由前校验 `Origin`（缺失时回退 `Referer`）的主机与 `Host` 是否一致；不一致直接返回 `403 {"detail": "跨站请求被拒绝"}`，并以 warning 记录 method / path / origin / referer / host（**不记录 Cookie 等凭据**）。豁免：`Origin` 与 `Referer` 同时缺失的请求（curl、CI、服务间调用无浏览器上下文，不构成 CSRF 前提）、`CORS_ORIGINS` 中显式列出的来源、以及 `DISABLE_ORIGIN_CHECK=1`（测试用；`DATABASE_PATH` 含 `ocr-tests-` 的 pytest 环境同样豁免）。**局限：未实现 per-request CSRF token**，防护依赖 `SameSite=Lax` 会话 Cookie + 本同源校验两层；**已用 TestClient 回归验证跨站 403 / 同源放行，真实浏览器与反向代理（改写 `Host`）场景未实测**。
+
+管理后台「兑换码」页面的动态渲染字段（兑换码、备注、用户名、UUID 等）均已先经 `escapeHtml()` 转义再写入 `innerHTML`（`templates/admin_codes.html`），未做浏览器端实测。
+
+## 参与贡献
+
+**提 Issue**
+
+用 [Bug 反馈](.github/ISSUE_TEMPLATE/bug_report.yml) 或 [功能建议](.github/ISSUE_TEMPLATE/feature_request.yml) 模板，写清版本（见 [`CHANGELOG.md`](CHANGELOG.md) 顶部）、复现步骤、期望结果与实际结果。贴日志或截图前请删掉 `PASSWORD`、`SECRET_KEY`、模型 API Key、会话 Cookie、上传的证件/票据原图与识别结果。
+
+**提 PR**
+
+先开 Issue 说清动机，再从 `main` 切 `fix/…`、`feat/…` 分支；PR 描述按 [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md) 填写，命令输出贴原文，不写「已测试」。
+
+**代码风格与测试**
+
+分层为 `main.py`（应用装配与中间件）+ `core/`（路由、任务队列、鉴权与安全）+ `models/`（数据访问）+ `tests/`（pytest）。Python 3.11，注释与用户可见文案用中文。ruff 口径钉在 [`ruff.toml`](ruff.toml)，pytest 默认参数在 [`pytest.ini`](pytest.ini)。提交前跑：
+
+```bash
+python -m pytest -q
+python -m compileall -q main.py core models tests
+ruff check .
+pip-audit -r requirements.txt
+```
+
+当前快照实测 `pytest -q` 输出 `131 passed in 23.07s`；`pip-audit` 需要联网查询漏洞库，以你本地实际输出为准。
+
+**行为准则**
+
+参与 issue、PR、评审与讨论即视为同意遵守 [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)。行为准则事件不要写成公开细节，请按该文件的报告入口提交；安全问题不要开公开 issue，请按 [`SECURITY.md`](SECURITY.md) 私密上报。
 
 ## 许可与致谢
 

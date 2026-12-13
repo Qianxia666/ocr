@@ -6,7 +6,7 @@ import pytest
 from core.auth import AuthManager
 from core.password_hashing import hash_password, verify_password
 from models.database import DatabaseManager
-from models.user import UserModel, RedemptionCodeModel, RegistrationTokenModel
+from models.user import RedemptionCodeModel, RegistrationTokenModel, UserModel
 
 
 def test_password_hash_roundtrip():

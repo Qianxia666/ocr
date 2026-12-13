@@ -10,10 +10,33 @@
     --panel-2: #ffffff;
     --ink: #101614;
     --ink-2: #35403c;
-    --muted: #6d7873;
-    --faint: #97a09b;
+    /* 次级操作文字。原先 3 处引用了未定义的 --ink-3（color/border 全部失效），
+       此处补一个介于 ink-2(#35403c) 与 muted(#5f6a65) 之间的中间灰：
+       白底 7.40:1 / 面板 #f8f9f7 7.00:1 / 页底 #eceeec 6.34:1。 */
+    --ink-3: #4d5854;
+    /* 正文灰。原 #6d7873 在面板 #f8f9f7 上仅 4.34:1（< AA 4.5:1），加深到 #5f6a65：
+       白底 5.62:1 / 面板 5.32:1 / 页底 4.82:1，三个底色均过 AA。 */
+    --muted: #5f6a65;
+    /* 豁免级浅灰：只允许用于 :disabled / [disabled] 的 inactive 控件文字。
+       WCAG 2.2 SC 1.4.3 例外条款原文："Text or images of text that are part of an
+       inactive user interface component ... have no contrast requirement."，
+       因此 --faint 不承担 AA 指标，保留最浅一档。实测 #7e8883：
+       白底 3.66:1 / 面板 #f8f9f7 3.47:1 / 页底 #eceeec 3.14:1（仅 disabled 位置）。
+       注意 ::placeholder 是真实可读内容，不在该例外内，必须 ≥4.5:1 ——
+       占位符已改用 --faint-strong（白底 5.28 / 面板 5.00 / 页底 4.53）。
+       为什么不直接把 --faint 提到达标：反解得 #eceeec 上恰好 ≥4.5:1 的最亮同族色
+       就是 #646e69 本身，提上去必然与 --faint-strong 完全重合、抹平一级明度阶梯，
+       所以色值不动，只把它的使用范围收窄到豁免位置。 */
+    --faint: #7e8883;
+    /* 正文级浅灰：编号 / 日期 / 状态 / 提示等“要读的字”。原 #97a09b 达不到 AA，
+       改为 #646e69：白底 5.28:1 / 面板 #f8f9f7 5.00:1 / 页底 #eceeec 4.53:1，
+       三底均 ≥4.5:1。与 --muted(#5f6a65, 白底 5.62:1) 只差一档，层级靠字号/字距/字重区分。 */
+    --faint-strong: #646e69;
     --line: #d5dad5;
     --line-2: #b9c0ba;
+    /* 弱分割线（移动端卡片化表格的行间线）。原先只以 fallback 形式散落在引用处，
+       现收敛为令牌，比 --line(#d5dad5) 更轻，避免行间线抢视觉。 */
+    --line-soft: #eef0ee;
     --brand: #14696b;
     --brand-dark: #0f5355;
     --brand-soft: #e7efee;
@@ -152,7 +175,7 @@ body.h-screen {
     font-family: var(--mono) !important;
     font-size: 10.5px !important;
     letter-spacing: .06em;
-    color: var(--faint) !important;
+    color: var(--faint-strong) !important;
 }
 
 .card .content {
@@ -177,6 +200,12 @@ body.h-screen {
 
 #upload-box:hover { border-color: var(--brand) !important; background: #f3f8f7 !important; }
 
+#upload-box:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+    background: #f3f8f7 !important;
+}
+
 #upload-box svg { color: var(--line-2) !important; width: 44px !important; height: 44px !important; }
 
 #upload-prompt .font-medium,
@@ -192,7 +221,10 @@ body.h-screen {
 /* 复制按钮 */
 .copy-text-btn,
 .copy-markdown-btn {
-    height: 32px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 40px;
     padding: 0 14px !important;
     border: 1px solid var(--line-2) !important;
     border-radius: 1px !important;
@@ -230,7 +262,10 @@ body.h-screen {
 .status-completed { border-color: var(--brand) !important; color: var(--brand) !important; }
 .status-processing { border-color: var(--brand) !important; color: var(--brand) !important; }
 .status-failed { border-color: rgba(163, 58, 34, .55) !important; color: var(--alert) !important; }
-.status-pending { color: var(--faint) !important; }
+.status-pending { color: var(--faint-strong) !important; }
+/* 已取消：中性色，与 completed/processing（brand）、failed（alert）区分，
+   不与 pending（faint 浅灰）混同。取 ink-2 保证面板底上 10.20:1。 */
+.status-cancelled { border-color: var(--line-2) !important; color: var(--ink-2) !important; }
 
 /* 卡片内的 Markdown */
 .card .content table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin: 10px 0; }
@@ -262,7 +297,7 @@ body.h-screen {
     font-family: var(--mono);
     font-size: 11px;
     letter-spacing: .14em;
-    color: var(--faint);
+    color: var(--faint-strong);
     vertical-align: 6px;
 }
 
@@ -309,7 +344,7 @@ body.h-screen {
     font-family: var(--mono);
     font-size: 11px !important;
     letter-spacing: .02em;
-    color: var(--faint) !important;
+    color: var(--faint-strong) !important;
     line-height: 1.9;
 }
 
@@ -410,13 +445,19 @@ input[type="password"], input[type="email"], input[type="url"], select, textarea
     box-shadow: none !important;
 }
 
+/* 焦点可见（WCAG 2.4.11）：原实现把 outline 置空 + `0 0 0 2px var(--brand-soft)`，
+   --brand-soft #e7efee 对白底只有 1.17:1、对面板 1.11:1 —— 等于没有焦点提示。
+   改为「1px 底色留白 + 3px --brand 实环」：品牌色 #14696b 对白底 6.44:1、对面板
+   #f8f9f7 6.09:1、对页底 #eceeec 5.52:1，均 ≥3:1。
+   outline 保留 2px transparent，供 Windows 强制配色模式（forced-colors）接管焦点。 */
 input:focus, select:focus, textarea:focus {
-    outline: none !important;
+    outline: 2px solid transparent !important;
     border-color: var(--brand) !important;
-    box-shadow: 0 0 0 2px var(--brand-soft) !important;
+    box-shadow: 0 0 0 1px var(--panel-2), 0 0 0 3px var(--brand) !important;
 }
 
-::placeholder { color: var(--faint) !important; }
+/* 占位符是真实可读内容，按 SC 1.4.3 正文标准 ≥4.5:1（原 --faint 仅 3.14–3.66:1）。 */
+::placeholder { color: var(--faint-strong) !important; }
 
 /* 表格 */
 table { border-collapse: collapse !important; width: 100%; }
@@ -477,13 +518,31 @@ body.h-screen td.cell-code {
 
 body.h-screen td.ops { text-align: right; white-space: nowrap; }
 
+/* 操作列是纯文字按钮（padding:0），行内热区只有约 25×17px，触控远低于 44×44。
+   选 `::after` 覆盖层，不选 min-height/min-width：min 尺寸会让 tbody 行高从 ~41px
+   被顶到 44px+，整张表每一行都被这一列绑架（每屏少一行、扫描节奏被打断）；
+   ::after 是绝对定位覆盖层，不参与布局，行高、列宽、折行完全不变。
+   横向外扩量由 --ops-hit 控制，取相邻按钮间距的一半（桌面 20px 间距 → 10px），
+   保证放大后的热区彼此不重叠，避免误触相邻的「禁用/删除」。 */
 body.h-screen td.ops > button {
-    margin-left: 16px;
+    --ops-hit: 10px;
+    position: relative;
+    margin-left: 20px;
     font-size: 12.5px !important;
     color: var(--ink-3);
     background: none;
     border: 0;
     padding: 0;
+}
+
+body.h-screen td.ops > button::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(calc(100% + var(--ops-hit) * 2), 44px);
+    height: 44px;
+    transform: translate(-50%, -50%);
 }
 
 body.h-screen td.ops > button:first-child { margin-left: 0; }
@@ -501,7 +560,7 @@ body.h-screen td.ops > button.is-danger:hover { color: #7d1e14; }
     font-family: var(--mono);
     font-size: 10px;
     letter-spacing: .18em;
-    color: var(--faint);
+    color: var(--faint-strong);
     margin-bottom: 8px;
 }
 
@@ -583,7 +642,8 @@ body.landing {
 .btn-mini {
     display: inline-flex;
     align-items: center;
-    height: 30px;
+    height: auto;
+    min-height: 40px;
     padding: 0 14px;
     background: var(--ink);
     color: #fff;
@@ -626,20 +686,47 @@ body.landing {
     z-index: 30;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    /* 刻度按钮高 24，间距 6 → 视觉节奏 30px/格（原 1px 线 + 12 → 13px/格）；
+       为了让 4 个刻度各自拥有 ≥24px 的可点/可聚焦热区，必须拉开节奏。 */
+    gap: 6px;
 }
 
+/* 4 个刻度是原生 button：键盘 Tab 可达，Enter/Space 原生触发。
+   视觉仍是 1px 细线，改用 ::before 绘制；按钮自己是 44×24 的透明热区
+   （WCAG 2.5.8 目标尺寸 24×24，宽度 44 兼顾触控）。 */
 .nav-dot {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    width: 44px;
+    height: 24px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    -webkit-appearance: none;
+    appearance: none;
+}
+
+.nav-dot::before {
+    content: "";
     width: 22px;
     height: 1px;
     background: var(--line-2);
-    cursor: pointer;
     transition: background-color .2s, width .2s;
 }
 
-.nav-dot:hover { background: var(--ink-2); }
+.nav-dot:hover::before { background: var(--ink-2); }
 
-.nav-dot.active { background: var(--brand); width: 34px; }
+.nav-dot.active::before { background: var(--brand); width: 34px; }
+
+/* 键盘焦点必须可见（WCAG 2.4.7）：热区透明，焦点环画在按钮上 */
+.nav-dot:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: -4px;
+    border-radius: 2px;
+}
 
 /* 版面 */
 .landing-main { display: block; }
@@ -725,7 +812,7 @@ body.landing {
     font-family: var(--mono);
     font-size: 10px;
     letter-spacing: .12em;
-    color: var(--faint);
+    color: var(--faint-strong);
     margin-bottom: 4px;
 }
 
@@ -777,7 +864,7 @@ body.landing {
     font-family: var(--mono);
     font-size: 10px;
     letter-spacing: .16em;
-    color: var(--faint);
+    color: var(--faint-strong);
     flex: 0 0 auto;
 }
 
@@ -823,7 +910,7 @@ body.landing {
     font-family: var(--mono);
     font-size: 10px;
     letter-spacing: .1em;
-    color: var(--faint);
+    color: var(--faint-strong);
 }
 
 /* 区块 */
@@ -921,7 +1008,7 @@ body.landing {
     color: var(--ink);
 }
 
-.flow h4 {
+.flow h3 {
     margin: 2px 0 6px;
     font-size: 16.5px;
     font-weight: 600;
@@ -986,7 +1073,7 @@ body.landing {
     gap: 16px;
     font-size: 11.5px;
     letter-spacing: .06em;
-    color: var(--faint);
+    color: var(--faint-strong);
 }
 
 .landing-foot a { color: var(--ink-2); text-decoration: none; border-bottom: 1px solid var(--line-2); }
@@ -1057,7 +1144,7 @@ body.landing {
     font-family: var(--mono);
     font-size: 11px;
     letter-spacing: .18em;
-    color: rgba(255, 255, 255, .42);
+    color: rgba(255, 255, 255, .52);
     margin: 0 0 18px;
 }
 
@@ -1095,14 +1182,14 @@ body.landing {
     letter-spacing: .06em;
 }
 
-.gate-spec dt { color: rgba(255, 255, 255, .44); width: 82px; flex: 0 0 82px; margin: 0; }
+.gate-spec dt { color: rgba(255, 255, 255, .56); width: 82px; flex: 0 0 82px; margin: 0; }
 .gate-spec dd { margin: 0; color: rgba(255, 255, 255, .86); }
 
 .gate-side-foot {
     font-family: var(--mono);
     font-size: 11px;
     letter-spacing: .1em;
-    color: rgba(255, 255, 255, .4);
+    color: rgba(255, 255, 255, .52);
     display: flex;
     align-items: center;
     gap: 14px;
@@ -1126,7 +1213,7 @@ body.landing {
     font-family: var(--mono);
     font-size: 11px;
     letter-spacing: .18em;
-    color: var(--faint);
+    color: var(--faint-strong);
     display: block;
     margin-bottom: 10px;
 }
@@ -1157,7 +1244,7 @@ body.landing {
     font-family: var(--mono);
     font-size: 12px;
     letter-spacing: .12em;
-    color: var(--faint);
+    color: var(--faint-strong);
     cursor: pointer;
     transition: color .15s;
 }
@@ -1180,7 +1267,7 @@ body.landing {
     gap: 8px;
 }
 
-.fld label .fld-no { color: var(--faint); letter-spacing: .1em; }
+.fld label .fld-no { color: var(--faint-strong); letter-spacing: .1em; }
 
 .fld input[type="text"],
 .fld input[type="password"],
@@ -1192,13 +1279,17 @@ body.landing {
     font-size: 14px;
     color: var(--ink);
     border-radius: 1px;
-    outline: none;
     transition: border-color .15s, background .15s;
 }
 
-.fld input:focus { border-color: var(--brand); background: #fff; }
+/* 焦点环统一由全局 `input:focus` 提供（1px 底色留白 + 3px --brand 实环，
+   对白底 6.44:1 / 面板 6.09:1）。此处原先还声明过 outline 置空与一套
+   2px brand-soft + 3px brand 的补偿环，但全局规则带 !important 早已覆盖它，
+   属于死代码 + 误导性注释，本轮一并删除，只保留边框与底色变化。 */
+.fld input:focus { border-color: var(--brand); background: var(--panel-2); }
+/* disabled 文字属 SC 1.4.3 inactive 控件例外，保留 --faint；占位符必须 AA，用 --faint-strong。 */
 .fld input:disabled { color: var(--faint); background: var(--field); }
-.fld input::placeholder { color: var(--faint); }
+.fld input::placeholder { color: var(--faint-strong); }
 
 .gate-check {
     display: flex;
@@ -1218,6 +1309,27 @@ body.landing {
 }
 
 .gate-check a { color: var(--brand); text-decoration: none; border-bottom: 1px solid rgba(20, 105, 107, .4); }
+
+/* 协议链接：原来是 <a href="#" onclick="showAgreement(event)">，点击会先跳到页顶（#），
+   且「打开协议弹窗」是动作不是跳转，用链接角色会误导读屏（WCAG 4.1.2 / 2.1.1）。
+   模板已改成 <button type="button">，这里把它还原成行内文字链接外观，
+   并补 focus-visible 焦点环（WCAG 2.4.7）。 */
+.gate-check .linklike {
+    appearance: none;
+    border: 0;
+    border-bottom: 1px solid rgba(20, 105, 107, .4);
+    background: none;
+    padding: 0;
+    font: inherit;
+    color: var(--brand);
+    cursor: pointer;
+    text-align: left;
+}
+
+.gate-check .linklike:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+}
 
 .gate-submit {
     width: 100%;
@@ -1255,7 +1367,7 @@ body.landing {
     font-family: var(--mono);
     font-size: 11.5px;
     letter-spacing: .06em;
-    color: var(--faint);
+    color: var(--faint-strong);
     display: flex;
     justify-content: space-between;
     gap: 14px;
@@ -1359,6 +1471,7 @@ body.landing {
     background: var(--panel-2);
     border-bottom: 1px solid var(--line);
     position: relative;
+    /* 顶栏必须高于 #menu-scrim(z-index:30)，否则菜单按钮被蒙层盖住、菜单打开时按钮变暗 */
     z-index: 40;
 }
 
@@ -1370,7 +1483,7 @@ body.landing {
     font-family: var(--mono);
     font-size: 10.5px;
     letter-spacing: .18em;
-    color: var(--faint);
+    color: var(--faint-strong);
 }
 
 .ws-top-actions {
@@ -1475,7 +1588,7 @@ body.landing {
     font-family: var(--mono);
     font-size: 10.5px;
     letter-spacing: .18em;
-    color: var(--faint);
+    color: var(--faint-strong);
 }
 
 .intake-head h2 {
@@ -1500,7 +1613,7 @@ body.landing {
 #upload-prompt svg { width: 34px; height: 34px; color: var(--line-2); margin: 0 0 4px; }
 
 .drop-main { font-size: 14px; color: var(--ink); letter-spacing: .02em; }
-.drop-sub { font-family: var(--mono); font-size: 11px; letter-spacing: .1em; color: var(--faint); }
+.drop-sub { font-family: var(--mono); font-size: 11px; letter-spacing: .1em; color: var(--faint-strong); }
 
 .intake-spec {
     margin: 0;
@@ -1520,7 +1633,7 @@ body.landing {
     letter-spacing: .05em;
 }
 
-.intake-spec dt { margin: 0; color: var(--faint); }
+.intake-spec dt { margin: 0; color: var(--faint-strong); }
 .intake-spec dd { margin: 0; color: var(--ink-2); }
 
 .intake-note {
@@ -1547,7 +1660,7 @@ body.landing {
     color: var(--ink-2);
 }
 
-.strip-hint { color: var(--faint); letter-spacing: .08em; }
+.strip-hint { color: var(--faint-strong); letter-spacing: .08em; }
 
 .strip-body { flex: 1 1 auto; min-height: 0; overflow: hidden; }
 
@@ -1576,7 +1689,7 @@ body.landing {
     font-family: var(--mono);
     font-size: 10.5px;
     letter-spacing: .18em;
-    color: var(--faint);
+    color: var(--faint-strong);
     border: 1px solid var(--line);
     padding: 2px 7px;
     margin-bottom: 12px;
@@ -1622,7 +1735,7 @@ body.landing {
 }
 
 .doc-meta { padding: 8px 16px 0; }
-.doc-meta .date { font-family: var(--mono); font-size: 10px; letter-spacing: .08em; color: var(--faint); }
+.doc-meta .date { font-family: var(--mono); font-size: 10px; letter-spacing: .08em; color: var(--faint-strong); }
 
 .doc-body {
     flex: 1 1 auto;
@@ -1643,7 +1756,7 @@ body.landing {
     font-family: var(--mono);
     font-size: 11px;
     letter-spacing: .12em;
-    color: var(--faint);
+    color: var(--faint-strong);
 }
 
 .doc-wait-label { letter-spacing: .16em; }
@@ -1662,7 +1775,7 @@ body.landing {
     transition: width .4s ease;
 }
 
-.doc-wait-meta { font-size: 10px; letter-spacing: .1em; color: var(--faint); }
+.doc-wait-meta { font-size: 10px; letter-spacing: .1em; color: var(--faint-strong); }
 
 .doc-body::-webkit-scrollbar { width: 8px; }
 .doc-body::-webkit-scrollbar-thumb { background: var(--line-2); }
@@ -1764,7 +1877,7 @@ body.landing {
     border-top: 1px solid var(--line);
 }
 
-.ws-modal-foot .btn-solid { height: 32px; padding: 0 18px; font-size: 12px; }
+.ws-modal-foot .btn-solid { height: auto; min-height: 40px; padding: 0 18px; font-size: 12px; }
 
 @media (max-width: 900px) {
     .ws-body { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
@@ -1780,7 +1893,7 @@ body.landing {
     font-family: var(--mono);
     font-size: 11px;
     letter-spacing: .1em;
-    color: var(--faint);
+    color: var(--faint-strong);
     display: flex;
     justify-content: space-between;
     gap: 16px;
@@ -1805,7 +1918,7 @@ body.landing {
 
     .link-quiet { font-size: 12px; white-space: nowrap; }
 
-    .btn-mini { height: 28px; padding: 0 11px; font-size: 11.5px; white-space: nowrap; }
+    .btn-mini { height: auto; min-height: 44px; padding: 0 11px; font-size: 11.5px; white-space: nowrap; }
 
     /* ---- 工作台顶栏 ---- */
     .ws-top {
@@ -2093,6 +2206,7 @@ body.h-screen .max-w-7xl .space-y-4 > div[class*="bg-gray-50"]:first-child {
 
 /* 开关 */
 body.h-screen button[id$="-toggle"] {
+    position: relative;
     width: 40px !important;
     height: 22px !important;
     background: var(--line-2) !important;
@@ -2112,6 +2226,18 @@ body.h-screen button[id$="-toggle"] > span {
     border-radius: 50% !important;
     transform: translateX(3px) !important;
     transition: transform .16s ease !important;
+}
+
+/* 开关热区：轨道视觉保持 40×22 不动，用透明伪元素把可点区域扩到 44×44，
+   避免为了热区把轨道撑高导致视觉变形。 */
+body.h-screen button[id$="-toggle"]::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 44px;
+    height: 44px;
+    transform: translate(-50%, -50%);
 }
 
 body.h-screen button[id$="-toggle"][class*="bg-green"] > span,
@@ -2214,11 +2340,14 @@ body.h-screen .max-w-7xl select {
     box-shadow: none !important;
 }
 
+/* 后台表单焦点：原 `0 0 0 2px rgba(19,110,96,.12)` 叠成 #e6f0ee，对白底 1.16:1、
+   对面板 1.10:1，肉眼几乎不可见（WCAG 2.4.11 不合格）。改为留白 + 3px --brand 实环，
+   #14696b 对输入框白底 6.44:1。 */
 body.h-screen .max-w-7xl input:focus,
 body.h-screen .max-w-7xl select:focus {
-    outline: none !important;
+    outline: 2px solid transparent !important;
     border-color: var(--brand) !important;
-    box-shadow: 0 0 0 2px rgba(19,110,96,.12) !important;
+    box-shadow: 0 0 0 1px #fff, 0 0 0 3px var(--brand) !important;
 }
 
 body.h-screen .max-w-7xl label {
@@ -2348,7 +2477,7 @@ body.h-screen .max-w-7xl button[class*="bg-slate-100"]:not([id$="-toggle"]) {
     }
 
     body.h-screen .max-w-7xl tbody td + td {
-        border-top: 1px solid var(--line-soft, #f0f1f3);
+        border-top: 1px solid var(--line-soft);
     }
 
     body.h-screen .max-w-7xl tbody td::before {
@@ -2371,10 +2500,21 @@ body.h-screen .max-w-7xl button[class*="bg-slate-100"]:not([id$="-toggle"]) {
         margin-bottom: 5px;
     }
 
+    /* 移动端表格已卡片化（tr/td 都是 block），行高不再受表格节奏约束，
+       因此这里直接用真实尺寸把热区做到 44×44，并关掉桌面的 ::after 覆盖层 ——
+       卡片里按钮会换行堆叠（横向间距仅 14px），继续用 44px 覆盖层会让上下两行
+       按钮的热区重叠 20px+，反而制造误触。 */
     body.h-screen .max-w-7xl tbody td.ops button {
-        display: inline-block;
-        margin: 0 14px 4px 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 44px;
+        min-width: 44px;
+        margin: 0 6px 0 0;
+        padding: 0 10px;
     }
+
+    body.h-screen .max-w-7xl tbody td.ops button::after { content: none; }
 
     /* 详情行整块 */
     body.h-screen .max-w-7xl tbody td[colspan] {
@@ -2422,4 +2562,135 @@ body.h-screen .max-w-7xl button[class*="bg-slate-100"]:not([id$="-toggle"]) {
     #tasks-table td:nth-child(6)::before { content: "进度"; }
     #tasks-table td:nth-child(7)::before { content: "创建"; }
     #tasks-table td:nth-child(8)::before { content: "操作"; }
+}
+
+/* ==========================================================================
+   可访问性基建 ①：仅供读屏的可见标题 + 弹层蒙层
+   ========================================================================== */
+/* 弹层需要 aria-labelledby 指向一个真实存在于 DOM 的名称节点；
+   视觉上不能占据空间，但必须对辅助技术可读（不能用 display:none / aria-hidden）。 */
+.visually-hidden {
+    position: absolute !important;
+    width: 1px !important;
+    height: 1px !important;
+    margin: -1px !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    clip: rect(0 0 0 0) !important;
+    clip-path: inset(50%) !important;
+    white-space: nowrap !important;
+    border: 0 !important;
+}
+
+/* 跳转链接（WCAG 2.4.1）：常态移出视口，键盘 Tab 命中时贴顶出现。
+   z-index 60 高于 header 的 z-40，低于轻提示区的 z-90，不会盖住 toast。 */
+.skip-link {
+    position: fixed;
+    top: 8px;
+    left: 8px;
+    z-index: 60;
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 18px;
+    border-radius: 8px;
+    background: var(--ink);
+    color: #fff;
+    font-size: 15px;
+    font-weight: 600;
+    text-decoration: none;
+    transform: translateY(-200%);
+    transition: transform 0.18s ease;
+}
+
+.skip-link:focus-visible {
+    transform: translateY(0);
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+}
+
+/* 跳转目标用 tabindex="-1" 接收焦点，给一条内描边做落点提示，
+   否则跳过顶栏后用户看不出焦点停在哪（WCAG 2.4.7）。 */
+#main-content:focus {
+    outline: 2px solid var(--brand);
+    outline-offset: -2px;
+}
+
+/* 弹层蒙层：#menu-dropdown 声明了 aria-modal="true"，必须让背景真的不可交互。
+   z-index 必须低于 header 的 z-40（Tailwind），否则会盖住位于 header 内的下拉层。 */
+#menu-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    display: none;
+    background: rgba(16, 22, 20, .28);
+}
+
+#menu-scrim.show { display: block; }
+
+/* 不支持 inert 的旧内核（Safari < 15.5）：dialog.js 会给背景加 .is-inert，
+   这里兜底禁止背景点击与文本选中，避免「声明 aria-modal 但背景仍可操作」。 */
+.is-inert {
+    pointer-events: none !important;
+    user-select: none !important;
+}
+
+/* ==========================================================================
+   可访问性基建 ②：轻提示（toast）——替代 alert() 的非阻塞反馈
+   aria-live 由 /static/toast.js 建在容器上；容器不吃点击，避免遮挡页面。
+   ========================================================================== */
+
+.toast-region {
+    position: fixed;
+    left: 50%;
+    bottom: 24px;
+    z-index: 90;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: min(420px, calc(100vw - 32px));
+    transform: translateX(-50%);
+    pointer-events: none;
+}
+
+.toast {
+    border: 1px solid var(--line-2);
+    border-left-width: 3px;
+    background: var(--panel-2);
+    color: var(--ink);
+    padding: 10px 12px;
+    font-size: 13px;
+    line-height: 1.6;
+    /* 迁移自 alert() 的消息含 \n（如「删除完成！\n成功: x」）：
+       默认 normal 会把换行塌成一空格，pre-line 保留换行、仍折叠多余空格。 */
+    white-space: pre-line;
+    box-shadow: 0 18px 40px -26px rgba(16, 22, 20, .45);
+    transition: opacity .18s ease, transform .18s ease;
+    word-break: break-word;
+}
+
+/* 语义色只落在左侧 3px 竖条上：文字仍用 --ink #101614（白底 18.31:1），
+   保证对比度不因语义色而下降。 */
+.toast--success { border-left-color: var(--brand); }
+.toast--error { border-left-color: var(--alert); }
+.toast--info { border-left-color: var(--ink-3); }
+
+.toast.is-out {
+    opacity: 0;
+    transform: translateY(4px);
+}
+
+/* ==========================================================================
+   动效降级：本文件大量使用 `transition: ... !important`，
+   用户开启「减少动态效果」时必须只剩状态切换，不再有位移/淡入。
+   ========================================================================== */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.001ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.001ms !important;
+        scroll-behavior: auto !important;
+    }
 }

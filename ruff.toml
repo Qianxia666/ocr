@@ -1,0 +1,133 @@
+# Ruff 配置 —— P4 (ocr)
+#
+# 背景：本仓库此前完全没有 lint 配置，CI 也没有 lint 步骤（`.github/workflows/ci.yml`
+# 只有 compileall + pytest + pip-audit）。下面这套口径就是 CI 里用来卡门禁的规则集，
+# 改这里等于改门禁，请一并更新 ci.yml 的 lint job。
+#
+# 口径说明（每条 ignore 都要有理由，否则就是掩盖问题）：
+#   - target-version "py311"：运行时最低版本是 3.11（Dockerfile 用 3.12-slim，
+#     CI 矩阵 3.11/3.12），取低者以兼容下界。
+#   - line-length 120：本仓库历史行宽以 110-120 为主，取 120 是为了让 E501 有
+#     实际约束力又不需要大规模折行改写（88 会一次冒出 700+ 条，噪音淹没真问题）。
+#   - 选中的族都是「已清零」的族，门禁只写已达标项，新代码进来就必须合规。
+#   - ASYNC109：`timeout` 参数命名建议。`core/task_queue.py` 的 `get/_dequeue/_get`
+#     的 `timeout` 是公开签名的一部分（对齐 `asyncio.Queue.get(timeout=...)` 的语义，
+#     调用方与测试都在用），规则的前提「把自定义 timeout 换成 asyncio.timeout() 就能
+#     去掉这个参数」在这里不成立，改名只会打断 API。故 ignore。
+#   - ASYNC240 已不再 ignore：async 函数里的 `os.path.exists/getsize`、`os.unlink`
+#     共 9 处已全部改为 `asyncio.to_thread(...)`（core/page_processor.py、
+#     core/task_manager.py、core/task_queue.py），门禁收紧到 0 条。
+#   - 真正的阻塞读写（`open().read()`）走 `asyncio.to_thread`
+#     （见 core/task_manager.py `_read_file_bytes_sync`）。
+#
+# ── 第 7 轮：PLC / PLW / RUF / TRY / BLE / G / PLR 七族定性 ──
+# 实测手段：`ruff check . --select <族> --statistics`（ruff 0.17.7），
+# 下面的条数是**本轮修复后**的复测值。
+#
+# 一、整族已清零 → 按细则码收进 select（见 select 末尾那段）：
+#   PLW0602（原 6 条）：`global` 声明了却未赋值。core/page_processor.py 的
+#     `_ensure_safe_import` / `_validate_page_processor` / `is_page_processor_ready` /
+#     `ensure_page_processor_ready` 里，`page_processor`、`_page_processor_initialized`
+#     只被读取。Python 读模块全局不需要 `global`，删除是零语义变更；
+#     `_ensure_safe_import` 仍保留真正会赋值的 `_page_processor_initialized`。
+#   RUF010（6）、RUF013（53）、RUF021（2）、RUF046（1）、RUF100（1）：
+#     `f"{str(e)}"`→`{e!s}`；隐式 Optional（`int = None`）补 `| None`（纯注解，
+#     py311 运行期合法，dataclass 只读默认值、不读注解）；`and/or` 混用补括号；
+#     `int(math.ceil(...))` 去掉冗余包装；删掉 `core/aiosqlite_compat.py` 里已失效的
+#     `# noqa: F401,F403`（`--select F401,F403` 对该文件返回 All checks passed）。
+#     全部为消费级机械修正，0 语义变更。
+#   TRY004（2）、TRY201（2）、TRY401（1）：类型错误改抛 `TypeError`
+#     （core/runtime_settings.py 的 `config must be an object` 与 `bool` 当整数用），
+#     并同步把唯一捕获方 main.py `update_runtime_config_api` 的 400 捕获放宽为
+#     `except (ValueError, TypeError)`，用户可见行为不变（仍 400 + 同一 detail）；
+#     `raise x` 改裸 `raise`（保留原始 traceback）；`logger.exception` 里重复的
+#     `error=%s` 参数删掉（`.exception` 已带栈）。
+#   PLR1730（3）、PLR5501（1）、PLR0402（1）、PLR1711（1）：`if a<b: a=b` 改
+#     `min/max`、嵌套 if 合 `elif`、`import x as y` 改 `from x import y`、无用 `return`。
+#   G003（5）：`core/task_manager.py` `_TaskLogger` 的 `logger.x(prefix + message)`
+#     改 `logger.x("%s%s", prefix, message)`，渲染结果逐字节相同，且 record 被过滤
+#     时不再做字符串拼接。
+#
+# 二、整族不纳入 → 写进 ignore（每条都带实测条数与「为什么不是缺陷」）：
+#   PLC0415 / PLW0603 / RUF001 / RUF002 / RUF003 / TRY400 / TRY301 / TRY003 /
+#   TRY300 / TRY002 / BLE001 / G004 / G201 / PLR2004 / PLR0913 / PLR0917 /
+#   PLR0912 / PLR0915 / PLR0911。
+#   注意：这 19 条是**细则码**而不是族名，因为同一族里既有已清零的码（已进 select）
+#   又有评为「非缺陷」的码（在此 ignore），用族名会连已清零的码一起放过。
+#
+# 三、RUF013 走 `--fix --unsafe-fixes` 的原因：它的修复会给注解加 `| None`，
+#   属于「可能改变静态类型语义」的 unsafe fix。本仓库无 mypy/CI 类型门禁，
+#   53 处都是函数参数或 dataclass 默认值，改后仅影响阅读，故一次性收敛并回归。
+
+target-version = "py311"
+line-length = 120
+
+# ruff 0.9 起 `ruff format` 会连带格式化 Markdown 里的代码块，会把文档中的
+# 示例代码改写成与正文语境不符的样子，故排除 Markdown。
+extend-exclude = ["**/*.md"]
+
+[lint]
+select = [
+    "E4",   # import 相关错误
+    "E7",   # 语句级错误
+    "E9",   # 运行时错误（语法、未定义名等）
+    "E501", # 行宽
+    "F",    # Pyflakes：未使用导入/变量、重复定义等
+    "I",    # isort：导入排序与分组
+    "B",    # flake8-bugbear：常见逻辑陷阱
+    "SIM",  # flake8-simplify：可简化写法
+    "RET",  # flake8-return：冗余 return
+    "ISC",  # flake8-implicit-str-concat：隐式字符串拼接
+    "PIE",  # flake8-pie：无用写法
+    "C4",   # flake8-comprehensions：推导式写法
+    "UP",   # pyupgrade：按目标版本升级过时写法
+    "ASYNC",# flake8-async：async 函数里的阻塞调用
+    "YTT",  # flake8-2020：sys.version 比较陷阱
+    # ↓ 第 7 轮从 PLC/PLW/RUF/TRY/G/PLR 七族里筛出的已清零细则码，理由见文件头「一」
+    "PLW0602", # global 未赋值
+    "RUF010",  # f-string 里多余的 str()
+    "RUF013",  # 隐式 Optional
+    "RUF021",  # and/or 优先级混用
+    "RUF046",  # 对 int 结果再包 int()
+    "RUF100",  # 失效的 noqa
+    "TRY004",  # 类型错误应抛 TypeError
+    "TRY201",  # except 里 `raise x` → 裸 raise
+    "TRY401",  # logger.exception 里的冗余异常参数
+    "PLR0402", # `import x as y` 的模块别名写法
+    "PLR1711", # 无用的 return
+    "PLR1730", # 比较后赋值 → min/max
+    "PLR5501", # 可合并的 else-if
+    "G003",    # 日志语句里的字符串拼接
+]
+
+ignore = [
+    "ASYNC109", # 见文件头说明：公开签名里的 `timeout` 参数不改名
+    # ── 第 7 轮评为「非缺陷」的细则码，理由见文件头「二」──
+    "PLC0415",  # 实测129条：32处是 main.py lifespan/请求体内为把 SQLite 连接与后台协程推迟到启动期的导入，70处是测试函数内隔离导入（避免收集期拉起全栈），27处是 core/models 的按需加载；提到顶层会改变启动顺序，非缺陷
+    "PLW0603",  # 实测32条：auth_manager/page_processor/task_manager 等模块级单例靠 global 赋值维护，改成持有类属单例属架构改造，不是 lint 层面的缺陷
+    "RUF001",   # 实测260条：中文文案里的全角标点（，。：；「」）被判 ambiguous-unicode，中文项目的必然误报
+    "RUF002",   # 实测860条：同上，docstring 中的全角标点
+    "RUF003",   # 实测644条：同上，注释中的全角标点
+    "TRY400",   # 实测256条：`.error(f"...{e}")` 与 `.exception` 级别同、去向同，差别仅 traceback；本仓库失败多为外部 OCR 超时/4xx，栈无信息量，需要栈的地方（main.py pdf_info_failed）已显式用 `.exception`
+    "TRY301",   # 实测89条：try 块内是输入校验的 fail-fast raise，按规则抽内部函数或挪 else 只增加缩进层级，不降低复杂度
+    "TRY003",   # 实测46条：消息是直接展示给用户的中文提示且内嵌页码/文件名等运行时变量，必须就地构造；搬进异常类会丢上下文
+    "TRY300",   # 实测44条：把 try 内语句挪到 else 属风格取舍，两种写法语义等价
+    "TRY002",   # 实测23条：兜底失败路径，异常归类由 core/error_handler.py 的正则模式表按消息文本完成，类型不参与分支；引入异常层级需同步改造分类器
+    "BLE001",   # 实测303条：全部落在任务/请求边界（worker 循环、Flask 路由、WebSocket 回调、DB 重试），契约是「单任务失败不得杀进程」；收窄类型会漏掉第三方 OCR SDK 的任意异常
+    "G004",     # 实测566条：f-string 与 %-args 只差 record 被过滤时的求值开销，本仓库日志全部落地，且 f-string 内嵌 {e}/任务 ID 便于检索
+    "G201",     # 实测10条：`.error(..., exc_info=True)` → `.exception` 属 API 命名差异，级别与去向完全一致
+    "PLR2004",  # 实测139条：HTTP 状态码与协议常量占绝大多数（200×43、400×9、401×7、403×6、429×5、404×4、500×4…），语义由协议定义且单行可读，抽常量会把一行判定拆成两处
+    "PLR0913",  # 实测41条：阈值启发式；超限函数集中在任务编排与配置装配（error_handler/ocr_client/ocr_policy/page_processor），参数多为注入的依赖对象
+    "PLR0917",  # 实测35条：同 PLR0913，且本仓库调用以关键字实参为主，位置参数数量不构成可维护性风险
+    "PLR0912",  # 实测14条：分支超限的是同一协程内的批处理/重试流程，拆分需共享 aiohttp session 与信号量上下文
+    "PLR0915",  # 实测12条：同 PLR0912，语句超限的是事务性长函数，拆开要跨函数传递事务句柄
+    "PLR0911",  # 实测8条：多 return 的是状态分派函数，早返回比深嵌套更清晰
+]
+
+[lint.per-file-ignores]
+# core/aiosqlite_compat.py 的 `from aiosqlite import *` 是刻意的再导出：该 shim 存在的
+# 意义就是「依赖缺失时提供回退实现、依赖存在时与 aiosqlite 的公开名一一对应」，
+# 逐个列名会漏掉调用方用到的名字。用 per-file-ignores 而不是行内 noqa，是为了让这条例外
+# 集中可审计（RUF100 在缩小 select 的复核运行里会把行内 noqa 判成 unused，纯噪音）。
+"core/aiosqlite_compat.py" = ["F403"]
+

@@ -1,11 +1,103 @@
 import base64
 import logging
+import os
 from io import BytesIO
-from typing import Tuple
 
 from PIL import Image, ImageOps
 
 logger = logging.getLogger(__name__)
+
+# 解压炸弹防护（S-06）：PIL 在解码前按 width*height 预算拦截异常大图，
+# 避免小体积 PNG/JPEG 在解码时吃掉数十 GB 内存拖垮进程。
+DEFAULT_MAX_IMAGE_PIXELS = 50000000
+
+
+def _resolve_max_image_pixels() -> int:
+    """读取 IMG_MAX_PIXELS，非法值回退默认上限。"""
+    raw_value = os.getenv("IMG_MAX_PIXELS", str(DEFAULT_MAX_IMAGE_PIXELS))
+    try:
+        parsed = int(raw_value)
+    except (TypeError, ValueError):
+        logger.warning(
+            "IMG_MAX_PIXELS=%r 非法，回退默认上限 %s", raw_value, DEFAULT_MAX_IMAGE_PIXELS
+        )
+        return DEFAULT_MAX_IMAGE_PIXELS
+    if parsed <= 0:
+        logger.warning(
+            "IMG_MAX_PIXELS=%r 必须为正整数，回退默认上限 %s", raw_value, DEFAULT_MAX_IMAGE_PIXELS
+        )
+        return DEFAULT_MAX_IMAGE_PIXELS
+    return parsed
+
+
+Image.MAX_IMAGE_PIXELS = _resolve_max_image_pixels()
+
+
+class ImageTooLargeError(ValueError):
+    """图片像素总量超过安全上限（解压炸弹防护）。
+
+    继承 ValueError，与项目既有「业务错误」约定一致
+    （core/error_handler.py 的 ErrorClassifier 把 ValueError 归类为 BUSINESS_ERROR），
+    调用方可按 400 处理，绝不会冒泡成 500。
+    """
+
+    def __init__(
+        self,
+        width: int | None,
+        height: int | None,
+        max_pixels: int,
+        detail: str = "",
+    ):
+        self.width = width
+        self.height = height
+        self.max_pixels = max_pixels
+        if width is not None and height is not None:
+            total_pixels = width * height
+            message = (
+                f"图片像素总量超限：{width}x{height}={total_pixels} 像素，"
+                f"超过上限 {max_pixels} 像素"
+            )
+        else:
+            message = f"图片像素总量超限：超过上限 {max_pixels} 像素"
+            if detail:
+                message = f"{message}（{detail}）"
+        super().__init__(message)
+
+
+def _current_max_image_pixels() -> int | None:
+    """取运行时上限，支持测试/配置在导入后覆盖 Image.MAX_IMAGE_PIXELS。"""
+    limit = getattr(Image, "MAX_IMAGE_PIXELS", None)
+    if limit is None:
+        return None
+    try:
+        return int(limit)
+    except (TypeError, ValueError):
+        return None
+
+
+def _guard_pixel_budget(image: Image.Image) -> None:
+    """宽高乘积超限时抛业务错误（PIL 只在超过 2 倍上限时抛错，这里收紧到 1 倍）。"""
+    max_pixels = _current_max_image_pixels()
+    if max_pixels is None or max_pixels <= 0:
+        return
+    if image.width * image.height > max_pixels:
+        raise ImageTooLargeError(image.width, image.height, max_pixels)
+
+
+def _open_image(image_data: bytes) -> Image.Image:
+    """统一的图片打开入口：把 PIL 的解压炸弹异常转成项目业务错误。"""
+    max_pixels = _current_max_image_pixels()
+    try:
+        image = Image.open(BytesIO(image_data))
+    except Image.DecompressionBombError as exc:
+        raise ImageTooLargeError(None, None, max_pixels or 0, detail=str(exc)) from exc
+    try:
+        _guard_pixel_budget(image)
+    except ImageTooLargeError:
+        image.close()
+        raise
+    return image
+
 
 _FORMAT_TO_MIME = {
     "PNG": "image/png",
@@ -21,9 +113,12 @@ _FORMAT_TO_MIME = {
 def detect_image_mime_type(image_data: bytes, default: str = "image/png") -> str:
     """Best-effort MIME type detection for image bytes."""
     try:
-        with Image.open(BytesIO(image_data)) as image:
+        with _open_image(image_data) as image:
             image_format = (image.format or "").upper()
         return _FORMAT_TO_MIME.get(image_format, default)
+    except ImageTooLargeError:
+        # 解压炸弹属于业务错误，不能被静默降级成默认 MIME，否则超大图仍会被 base64 编码上送
+        raise
     except Exception:
         return default
 
@@ -71,7 +166,7 @@ def _save_jpeg_bytes(image: Image.Image, quality: int) -> bytes:
         return output_buffer.getvalue()
 
 
-def _find_best_jpeg_fit(image: Image.Image, target_size: int) -> Tuple[bytes, int]:
+def _find_best_jpeg_fit(image: Image.Image, target_size: int) -> tuple[bytes, int]:
     min_quality = 20
     max_quality = 95
 
@@ -118,7 +213,7 @@ def compress_image_to_target_ratio(image_data: bytes, target_ratio: float) -> by
         if target_size >= original_size:
             return image_data
 
-        with Image.open(BytesIO(image_data)) as source_image:
+        with _open_image(image_data) as source_image:
             working_image = _prepare_image_for_compression(source_image)
             original_dimensions = working_image.size
 
@@ -162,7 +257,8 @@ def compress_image_to_target_ratio(image_data: bytes, target_ratio: float) -> by
             final_width = max(1, working_image.size[0])
             final_height = max(1, working_image.size[1])
             logger.info(
-                "Image compression complete: %sx%s -> %sx%s, original: %sKB, compressed: %sKB, saved: %.1f%%, target ratio: %.2f, output format: %s",
+                "Image compression complete: %sx%s -> %sx%s, original: %sKB, compressed: %sKB, "
+                "saved: %.1f%%, target ratio: %.2f, output format: %s",
                 original_dimensions[0],
                 original_dimensions[1],
                 final_width,
@@ -175,6 +271,9 @@ def compress_image_to_target_ratio(image_data: bytes, target_ratio: float) -> by
             )
             return best_bytes
 
+    except ImageTooLargeError:
+        # 超限图片必须显式失败：若回退原始字节，解析端仍会拿到超大图，防护形同虚设
+        raise
     except Exception as exc:
         logger.warning("Image compression failed, using original bytes: %s", exc)
 

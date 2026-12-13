@@ -1,0 +1,151 @@
+name: Bug 报告
+description: 报告「OCR · 智能图片 / PDF 转 Markdown」(ocr) 的功能异常
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        开 issue 前请先确认三件事：
+        1. 这**不是安全漏洞**。鉴权绕过、越权访问、SSRF、任意文件读取、API Key 泄露等问题，请按 [SECURITY.md](https://github.com/Qianxia666/ocr/blob/main/SECURITY.md) 走私有渠道，不要开公开 issue。
+        2. 服务已按 [README 部署指南](https://github.com/Qianxia666/ocr/blob/main/README.md) 启动，且 `/healthz` 能正常返回。
+        3. 贴出的日志与截图里**没有** `OPENAI_API_KEY`、`TURNSTILE_SECRET_KEY`、他人上传的文档内容或 `data/` 下的数据库。
+
+  - type: dropdown
+    id: deploy_mode
+    attributes:
+      label: 部署方式
+      options:
+        - Docker Compose（docker compose up -d，推荐）
+        - Docker 单容器（docker run --env-file .env）
+        - 本地运行（uvicorn main:app --port 54188）
+        - 反向代理后置部署（Nginx / Caddy 等）
+        - 其他（在下方说明）
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: 运行环境
+      description: 操作系统 + Python 版本；用 Docker 时写镜像或 Docker 版本；界面问题再附浏览器与版本。
+      placeholder: 例如 Ubuntu 24.04 / Python 3.12.3 / Chrome 131
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本或 commit
+      description: 填 `git rev-parse --short HEAD` 的输出；下载 ZIP 部署则填解压目录名或下载日期。
+      placeholder: 例如 7b1e0d4，或 ocr-main（2026-08-29 下载）
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 出问题的功能
+      options:
+        - Web 界面（上传、逐页查看、Markdown 与 KaTeX 渲染、复制）
+        - POST /api/tasks/image 与 /api/tasks/pdf（异步任务创建）
+        - POST /api/async/image 与 /api/async/pdf
+        - POST /process/image 与 /process/pdf（同步接口）
+        - GET /api/tasks/{task_id} 与 /result（任务查询）
+        - GET /api/tasks/{task_id}/pages、/progress、/batches（分页与进度）
+        - GET /api/tasks/{task_id}/export（导出 JSON / TXT / Markdown）
+        - WebSocket /ws 实时进度
+        - 登录、注册、注册令牌与用户协议
+        - 配额扣减、兑换码与用户历史
+        - 管理后台（用户配额、任务监控、统计）
+        - 管理后台设置（API 配置、Turnstile、IP 多账号检测、公告广播）
+        - Docker 构建 / 启动 / 健康检查 / 反向代理
+        - 其他（在下方说明）
+    validations:
+      required: true
+
+  - type: textarea
+    id: env_vars
+    attributes:
+      label: 已配置的环境变量（只写变量名，不写值）
+      description: 保留成 `变量=已设置` 形式，没设置的留空。`PASSWORD` 是 URL 前缀而不是登录密码，但同样不要贴真实值。
+      value: |
+        API_BASE_URL=
+        OPENAI_API_KEY=已设置
+        MODEL=
+        PASSWORD=
+        PORT=
+        HOST_PORT=
+        CONCURRENCY=
+        MAX_RETRIES=
+        IMAGE_CONCURRENCY=
+        PDF_CONCURRENCY=
+        PDF_DPI=
+        BATCH_SIZE=
+        IMAGE_COMPRESSION_RATIO=
+        MAX_IMAGE_SIZE_MB=
+        MAX_PDF_SIZE_MB=
+        MAX_PDF_PAGES=
+        CORS_ORIGINS=
+        TRUST_PROXY_HEADERS=
+        SESSION_COOKIE_SECURE=
+        TURNSTILE_ENABLED=
+        LOGIN_RATE_LIMIT_ENABLED=
+        IP_ABUSE_DETECTION_ENABLED=
+        API_TIMEOUT=
+        WS_MAX_CONNECTIONS=
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从启动服务写到你看到问题的那一步；涉及文件时说明类型、页数与大小（不要附真实业务文档）。
+      render: markdown
+      placeholder: |
+        1. cp .env.example .env，填 OPENAI_API_KEY 与 PASSWORD
+        2. docker compose up -d
+        3. 打开 http://127.0.0.1:54188/ 并登录
+        4. 上传 3 页 PDF（约 2 MB），等待进度到 100%
+        5. 点击「导出 Markdown」，出现 ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为
+      placeholder: 期望页面显示什么、期望接口返回什么结构或状态码。
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际行为
+      description: 写明界面提示、HTTP 状态码，或异常堆栈的关键行。
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志与报错
+      description: "`docker compose logs --tail=100` 的输出、uvicorn 终端报错、浏览器控制台报错。请脱敏；确实没有日志就写「无」。"
+      render: shell
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已搜索现有 issue，没有重复报告。
+          required: true
+        - label: 我已对照 README 的「常见问题」与 SECURITY.md 的已知限制，确认这不是预期行为。
+          required: true
+        - label: 我贴出的内容不含 OPENAI_API_KEY、Turnstile 密钥、他人文档内容或数据库文件。
+          required: true

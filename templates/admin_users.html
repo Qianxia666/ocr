@@ -5,43 +5,62 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{{ title }}</title>
   <link rel="icon" href="{{ favicon_url }}" type="image/x-icon">
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="/static/vendor/tailwindcss-3.4.16.min.js"></script>
+  <!-- 富文本消毒器：固定版本 + SRI，与 web.html 保持完全一致。本页现有 sink 全部是纯文本字段走 escapeHtml，
+       这里预置依赖是为了让 purifyHtml 不会因为 DOMPurify 缺失而静默降级成纯文本，接入富文本时无需再改 <head> -->
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.5.1/dist/purify.min.js"
+          integrity="sha384-0wW2WsM7JTc/TTsxe+kNSzU+dvZH64ADzDeTAofsegjyZ0zHFqR13c2PNlRYidAV"
+          crossorigin="anonymous" defer></script>
+  <!-- 输出安全工具：escapeHtml / purifyHtml（全站单一实现，见 /static/sanitize.js） -->
+  <script src="/static/sanitize.js"></script>
+  <!-- 非阻塞轻提示（role="status" + aria-live="polite"）：替代阻塞式弹窗，必须早于内联脚本加载 -->
+  <script src="/static/toast.js"></script>
+  <!-- 弹层可访问性内核：焦点陷阱 / Esc 关闭 / 焦点归还 / 背景 inert，必须早于内联脚本 -->
+  <script src="/static/dialog.js"></script>
   <link rel="stylesheet" href="/static/console.css">
 </head>
 <body class="h-screen bg-gradient-to-br from-blue-50 via-white to-blue-50 flex flex-col overflow-hidden">
+  <!-- 跳转链接（WCAG 2.4.1）：键盘用户可一键跳过顶栏菜单，直达主内容 -->
+  <a class="skip-link" href="#main-content">跳到主内容</a>
+
   <!-- 顶栏 -->
   <header class="bg-white border-b border-blue-200 shadow-sm flex-shrink-0 z-40">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 sm:py-3.5 flex items-center justify-between relative">
       <h1 class="text-lg sm:text-xl md:text-2xl font-bold text-blue-700">用户管理</h1>
 
       <!-- 菜单按钮 -->
-      <button id="menu-btn" class="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center hover:bg-blue-50 active:bg-blue-100 rounded-lg transition-all duration-200 flex-shrink-0">
-        <svg class="w-6 h-6 sm:w-6 sm:h-6 text-blue-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <button id="menu-btn" type="button" aria-label="打开菜单" aria-expanded="false" aria-controls="menu-dropdown" class="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center hover:bg-blue-50 active:bg-blue-100 rounded-lg transition-all duration-200 flex-shrink-0">
+        <svg aria-hidden="true" class="w-6 h-6 sm:w-6 sm:h-6 text-blue-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/>
         </svg>
       </button>
 
-      <!-- 下拉菜单 -->
-      <div id="menu-dropdown">
-        <div class="menu-item" onclick="window.location.href='{{ password_prefix }}/admin'">
-          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <!-- 下拉菜单：真 dialog 语义；焦点陷阱 / Esc / 蒙层 / 焦点归还 / 背景 inert
+           全部由 /static/dialog.js 提供，页面侧只负责开与关 -->
+      <div aria-labelledby="menu-title" aria-modal="true" id="menu-dropdown" role="dialog">
+        <h2 class="visually-hidden" id="menu-title">用户管理菜单</h2>
+        <a class="menu-item" href="{{ password_prefix }}/admin">
+          <svg aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/>
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
           </svg>
           返回管理后台
-        </div>
-        <div class="menu-item" onclick="window.location.href='{{ password_prefix }}/'">
-          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        </a>
+        <a class="menu-item" href="{{ password_prefix }}/">
+          <svg aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/>
           </svg>
           返回主页
-        </div>
+        </a>
       </div>
     </div>
   </header>
 
+  <!-- 弹层蒙层：z-index(30) 低于 header 的 z-40，菜单才能浮在其上 -->
+  <div id="menu-scrim"></div>
+
   <!-- 主内容 -->
-  <div class="flex-1 overflow-auto p-4">
+  <main class="flex-1 overflow-auto p-4" id="main-content" tabindex="-1">
     <div class="max-w-7xl mx-auto">
       <!-- 统计卡片 -->
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
@@ -63,11 +82,11 @@
       <div class="bg-white rounded-lg shadow-md p-4 mb-4">
         <div class="flex flex-wrap gap-4 items-end">
           <div class="flex-1 min-w-[200px]">
-            <label class="block text-sm font-medium text-gray-700 mb-1">搜索</label>
+            <label for="search-input" class="block text-sm font-medium text-gray-700 mb-1">搜索</label>
             <input type="text" id="search-input" placeholder="搜索用户名或UUID..." class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-400">
           </div>
           <div class="flex-1 min-w-[200px]">
-            <label class="block text-sm font-medium text-gray-700 mb-1">状态筛选</label>
+            <label for="status-filter" class="block text-sm font-medium text-gray-700 mb-1">状态筛选</label>
             <select id="status-filter" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-400">
               <option value="">所有用户</option>
               <option value="active">正常</option>
@@ -75,7 +94,7 @@
               <option value="admin">管理员</option>
             </select>
           </div>
-          <button onclick="loadUsers()" class="px-6 py-2 border-2 border-blue-600 bg-white hover:bg-blue-50 active:bg-blue-100 text-blue-700 rounded-lg shadow-sm transition-all duration-200">
+          <button type="button" onclick="loadUsers()" class="px-6 py-2 border-2 border-blue-600 bg-white hover:bg-blue-50 active:bg-blue-100 text-blue-700 rounded-lg shadow-sm transition-all duration-200">
             应用筛选
           </button>
         </div>
@@ -85,20 +104,20 @@
       <div class="bg-white rounded-lg shadow-md overflow-hidden">
         <div class="table-bar">
           <div class="flex gap-2 flex-wrap">
-          <button id="select-all-btn" onclick="selectAllUsers()" class="px-6 py-2 border-2 border-blue-600 bg-white hover:bg-blue-50 active:bg-blue-100 text-blue-700 rounded-lg shadow-sm transition-all duration-200">
+          <button type="button" id="select-all-btn" onclick="selectAllUsers()" class="px-6 py-2 border-2 border-blue-600 bg-white hover:bg-blue-50 active:bg-blue-100 text-blue-700 rounded-lg shadow-sm transition-all duration-200">
             全选
           </button>
           <div id="batch-actions" class="hidden flex gap-2 flex-wrap">
-            <button onclick="batchToggleUserStatus(false)" class="px-6 py-2 border-2 border-blue-600 bg-white hover:bg-blue-50 active:bg-blue-100 text-blue-700 rounded-lg shadow-sm transition-all duration-200">
+            <button type="button" onclick="batchToggleUserStatus(false)" class="px-6 py-2 border-2 border-blue-600 bg-white hover:bg-blue-50 active:bg-blue-100 text-blue-700 rounded-lg shadow-sm transition-all duration-200">
               批量启用 (<span id="selected-count">0</span>)
             </button>
-            <button onclick="batchToggleUserStatus(true)" class="px-6 py-2 border-2 border-blue-600 bg-white hover:bg-blue-50 active:bg-blue-100 text-blue-700 rounded-lg shadow-sm transition-all duration-200">
+            <button type="button" onclick="batchToggleUserStatus(true)" class="px-6 py-2 border-2 border-blue-600 bg-white hover:bg-blue-50 active:bg-blue-100 text-blue-700 rounded-lg shadow-sm transition-all duration-200">
               批量禁用 (<span id="selected-count-2">0</span>)
             </button>
-            <button onclick="batchAdjustQuota()" class="px-6 py-2 border-2 border-blue-600 bg-white hover:bg-blue-50 active:bg-blue-100 text-blue-700 rounded-lg shadow-sm transition-all duration-200">
+            <button type="button" onclick="batchAdjustQuota()" class="px-6 py-2 border-2 border-blue-600 bg-white hover:bg-blue-50 active:bg-blue-100 text-blue-700 rounded-lg shadow-sm transition-all duration-200">
               批量调整配额 (<span id="selected-count-3">0</span>)
             </button>
-            <button onclick="clearSelection()" class="px-6 py-2 border-2 border-blue-600 bg-white hover:bg-blue-50 active:bg-blue-100 text-blue-700 rounded-lg shadow-sm transition-all duration-200">
+            <button type="button" onclick="clearSelection()" class="px-6 py-2 border-2 border-blue-600 bg-white hover:bg-blue-50 active:bg-blue-100 text-blue-700 rounded-lg shadow-sm transition-all duration-200">
               取消选择
             </button>
           </div>
@@ -127,7 +146,7 @@
         <!-- 分页控件 -->
         <div class="px-4 py-3 border-t border-gray-200 flex items-center justify-between">
           <div class="flex items-center gap-2">
-            <span class="text-sm text-gray-700">每页显示:</span>
+            <label for="page-size" class="text-sm text-gray-700">每页显示:</label>
             <select id="page-size" class="border border-gray-300 rounded px-2 py-1 text-sm" onchange="changePageSize()">
               <option value="20">20</option>
               <option value="50">50</option>
@@ -140,13 +159,13 @@
           </div>
           <div class="flex items-center gap-2">
             <span class="text-sm text-gray-700" id="page-info">第 1 页 / 共 1 页</span>
-            <button onclick="changePage(-1)" id="prev-page" class="px-3 py-1 border border-gray-300 rounded hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed">上一页</button>
-            <button onclick="changePage(1)" id="next-page" class="px-3 py-1 border border-gray-300 rounded hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed">下一页</button>
+            <button type="button" onclick="changePage(-1)" id="prev-page" class="px-3 py-1 border border-gray-300 rounded hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed">上一页</button>
+            <button type="button" onclick="changePage(1)" id="next-page" class="px-3 py-1 border border-gray-300 rounded hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed">下一页</button>
           </div>
         </div>
       </div>
     </div>
-  </div>
+  </main>
 
   <script>
     const passwordPrefix = "{{ password_prefix }}";
@@ -299,9 +318,12 @@
 
     // 创建用户行HTML
     function createUserRowHtml(user) {
-      const createdAt = formatDateTime(user.created_at);
+      const createdAt = escapeHtml(formatDateTime(user.created_at));
       const detailLabel = userDetailState.get(user.id) ? '收起详情' : '展开详情';
       const isChecked = selectedUsers.has(user.id);
+      // 用户名/ID 均来自不可信来源（用户注册时自填 + 接口回传），进入模板字符串前逐字段转义
+      const safeUserId = escapeHtml(user.id);
+      const safeUsername = escapeHtml(user.username);
 
       let statusBadges = '';
       if (user.is_admin) {
@@ -314,21 +336,22 @@
         statusBadges = '<span class="px-2 py-1 inline-flex text-xs leading-5 font-semibold rounded-full bg-green-100 text-green-800">正常</span>';
       }
 
+      // 以下模板只包含已 escapeHtml() 的纯文本插值，不含任何原始 HTML
       return `
         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-          <input type="checkbox" class="user-checkbox" ${isChecked ? 'checked' : ''} onchange="toggleUserSelection('${user.id}', this)" onclick="event.stopPropagation()">
+          <input type="checkbox" class="user-checkbox" data-action="select" data-user-id="${safeUserId}" aria-label="选择用户 ${safeUserId}" ${isChecked ? 'checked' : ''}>
         </td>
-        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${user.username}</td>
-        <td class="px-6 py-4 whitespace-nowrap cell-code" title="${user.id}">${user.id}</td>
-        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-600">${user.remaining_pages.toLocaleString()}/${user.total_pages.toLocaleString()}</td>
+        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${safeUsername}</td>
+        <td class="px-6 py-4 whitespace-nowrap cell-code" title="${safeUserId}">${safeUserId}</td>
+        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-600">${escapeHtml(user.remaining_pages.toLocaleString())}/${escapeHtml(user.total_pages.toLocaleString())}</td>
         <td class="px-6 py-4 whitespace-nowrap">${statusBadges}</td>
         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-600">${createdAt}</td>
         <td class="px-6 py-4 whitespace-nowrap ops">
-          <button type="button" class="text-sm hover:underline" onclick="event.stopPropagation(); toggleUserDetails('${user.id}')">${detailLabel}</button>
-          <button type="button" class="text-sm hover:underline" onclick="event.stopPropagation(); adjustQuota('${user.id}')">调整配额</button>
+          <button type="button" class="text-sm hover:underline" data-action="toggle" data-user-id="${safeUserId}">${detailLabel}</button>
+          <button type="button" class="text-sm hover:underline" data-action="quota" data-user-id="${safeUserId}">调整配额</button>
           ${user.is_disabled
-            ? `<button type="button" class="text-sm hover:underline" onclick="event.stopPropagation(); toggleUserStatus('${user.id}', false)">启用</button>`
-            : `<button type="button" class="text-sm is-danger hover:underline" onclick="event.stopPropagation(); toggleUserStatus('${user.id}', true)">禁用</button>`
+            ? `<button type="button" class="text-sm hover:underline" data-action="status" data-enable="1" data-user-id="${safeUserId}">启用</button>`
+            : `<button type="button" class="text-sm is-danger hover:underline" data-action="status" data-enable="0" data-user-id="${safeUserId}">禁用</button>`
           }
         </td>
       `;
@@ -344,15 +367,19 @@
       detailCell.colSpan = 7;
       detailCell.className = 'px-6 py-4 text-sm text-gray-600';
 
+      // 详情行同样含用户自填字段（用户名）与接口回传字段（ID、时间），逐字段转义后再拼接
+      const safeUserId = escapeHtml(user.id);
+      const safeUsername = escapeHtml(user.username);
+
       detailCell.innerHTML = `
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
             <p class="text-xs text-gray-500 uppercase tracking-wider">用户 ID</p>
-            <p class="font-mono text-sm text-gray-800 break-all">${user.id}</p>
+            <p class="font-mono text-sm text-gray-800 break-all">${safeUserId}</p>
           </div>
           <div>
             <p class="text-xs text-gray-500 uppercase tracking-wider">用户名</p>
-            <p class="text-sm text-gray-800">${user.username}</p>
+            <p class="text-sm text-gray-800">${safeUsername}</p>
           </div>
           <div>
             <p class="text-xs text-gray-500 uppercase tracking-wider">管理员</p>
@@ -360,15 +387,15 @@
           </div>
           <div>
             <p class="text-xs text-gray-500 uppercase tracking-wider">总配额</p>
-            <p class="text-sm text-gray-800">${user.total_pages.toLocaleString()} 页</p>
+            <p class="text-sm text-gray-800">${escapeHtml(user.total_pages.toLocaleString())} 页</p>
           </div>
           <div>
             <p class="text-xs text-gray-500 uppercase tracking-wider">已使用</p>
-            <p class="text-sm text-gray-800">${user.used_pages.toLocaleString()} 页</p>
+            <p class="text-sm text-gray-800">${escapeHtml(user.used_pages.toLocaleString())} 页</p>
           </div>
           <div>
             <p class="text-xs text-gray-500 uppercase tracking-wider">剩余配额</p>
-            <p class="text-sm text-gray-800">${user.remaining_pages.toLocaleString()} 页</p>
+            <p class="text-sm text-gray-800">${escapeHtml(user.remaining_pages.toLocaleString())} 页</p>
           </div>
           <div>
             <p class="text-xs text-gray-500 uppercase tracking-wider">账号状态</p>
@@ -376,7 +403,7 @@
           </div>
           <div>
             <p class="text-xs text-gray-500 uppercase tracking-wider">注册时间</p>
-            <p class="text-sm text-gray-800">${formatDateTime(user.created_at)}</p>
+            <p class="text-sm text-gray-800">${escapeHtml(formatDateTime(user.created_at))}</p>
           </div>
         </div>
       `;
@@ -389,25 +416,51 @@
       const newState = !currentState;
       userDetailState.set(userId, newState);
 
-      const detailRow = document.querySelector(`tr[data-detail-for="${userId}"]`);
+      // S-03：dataset 精确比对，避免把 userId 拼进 CSS 选择器
+      let detailRow = null;
+      document.querySelectorAll('tr[data-detail-for]').forEach((row) => {
+        if (row.dataset.detailFor === userId) {
+          detailRow = row;
+        }
+      });
       if (detailRow) {
         detailRow.classList.toggle('hidden', !newState);
       }
 
-      const summaryRow = document.querySelector(`tr[data-user-id="${userId}"]`);
+      let summaryRow = null;
+      document.querySelectorAll('tr[data-user-id]').forEach((row) => {
+        if (row.dataset.userId === userId) {
+          summaryRow = row;
+        }
+      });
       if (summaryRow) {
-        const toggleButton = summaryRow.querySelector('button[onclick*="toggleUserDetails"]');
+        const toggleButton = summaryRow.querySelector('button[data-action="toggle"]');
         if (toggleButton) {
           toggleButton.textContent = newState ? '收起详情' : '展开详情';
         }
       }
     }
 
+    // 统一通知出口：非阻塞 toast（/static/toast.js）。
+    // 原实现散落阻塞式弹窗：模态阻塞主线程、夺走焦点且关闭后不归还，读屏用户会丢失
+    // 当前上下文；现统一走 role="status" + aria-live="polite" 的常驻容器。
+    function notify(message, type, timeout) {
+      window.showToast(message, type || 'info', timeout);
+    }
+
+    // 批量操作汇总：全成功→success，全失败→error，部分失败→info。
+    // 用逗号分隔而非 \n，因为 toast 用 textContent 渲染，换行在 HTML 里会被折叠，
+    // 读屏器也会把换行吞掉，导致「成功/失败」两个数字黏在一起。
+    function notifySummary(title, successCount, failCount) {
+      const type = failCount === 0 ? 'success' : (successCount === 0 ? 'error' : 'info');
+      notify(`${title}：成功 ${successCount}，失败 ${failCount}`, type, 6000);
+    }
+
     // 调整用户配额
     async function adjustQuota(userId) {
       const pages = prompt("输入新的总配额页数:");
       if (!pages || isNaN(pages) || parseInt(pages) < 0) {
-        alert("请输入有效的页数");
+        notify("请输入有效的页数", 'error');
         return;
       }
 
@@ -424,14 +477,14 @@
         const data = await response.json();
 
         if (data.status === "success") {
-          alert(data.message);
+          notify(data.message, 'success');
           loadUsers();
         } else {
-          alert("操作失败: " + (data.message || "未知错误"));
+          notify("操作失败: " + (data.message || "未知错误"), 'error');
         }
       } catch (err) {
         console.error("调整配额失败:", err);
-        alert("操作失败,请重试");
+        notify("操作失败，请重试", 'error');
       }
     }
 
@@ -452,14 +505,14 @@
         const data = await response.json();
 
         if (data.status === "success") {
-          alert(data.message);
+          notify(data.message, 'success');
           loadUsers();
         } else {
-          alert("操作失败: " + (data.message || "未知错误"));
+          notify("操作失败: " + (data.message || "未知错误"), 'error');
         }
       } catch (err) {
         console.error(`${action}用户失败:`, err);
-        alert("操作失败,请重试");
+        notify("操作失败，请重试", 'error');
       }
     }
 
@@ -531,7 +584,7 @@
     // 批量切换用户状态（启用/禁用）
     async function batchToggleUserStatus(disable) {
       if (selectedUsers.size === 0) {
-        alert('请先选择要操作的用户');
+        notify('请先选择要操作的用户', 'error');
         return;
       }
 
@@ -564,7 +617,7 @@
         }
       }
 
-      alert(`${action}完成！\n成功: ${successCount}\n失败: ${failCount}`);
+      notifySummary(`${action}完成`, successCount, failCount);
       clearSelection();
       loadUsers();
     }
@@ -572,13 +625,13 @@
     // 批量调整配额
     async function batchAdjustQuota() {
       if (selectedUsers.size === 0) {
-        alert('请先选择要调整配额的用户');
+        notify('请先选择要调整配额的用户', 'error');
         return;
       }
 
       const pages = prompt(`输入新的总配额页数（将应用到选中的 ${selectedUsers.size} 个用户）:`);
       if (!pages || isNaN(pages) || parseInt(pages) < 0) {
-        alert("请输入有效的页数");
+        notify("请输入有效的页数", 'error');
         return;
       }
 
@@ -613,7 +666,7 @@
         }
       }
 
-      alert(`批量调整配额完成！\n成功: ${successCount}\n失败: ${failCount}`);
+      notifySummary('批量调整配额完成', successCount, failCount);
       clearSelection();
       loadUsers();
     }
@@ -629,17 +682,72 @@
         hasLoadedData = true;
 
         // 加载后启动自动刷新
-        autoRefreshInterval = setInterval(() => {
-          loadUsers();
-          loadStats();
-        }, 60000);
+        startAutoRefresh();
       }
     }
+
+    // 启动自动刷新（幂等：已有句柄时不会重复创建）
+    function startAutoRefresh() {
+      if (autoRefreshInterval !== null) {
+        return;
+      }
+      autoRefreshInterval = setInterval(() => {
+        loadUsers();
+        loadStats();
+      }, 60000);
+    }
+
+    // 停止自动刷新并释放句柄
+    function stopAutoRefresh() {
+      if (autoRefreshInterval !== null) {
+        clearInterval(autoRefreshInterval);
+        autoRefreshInterval = null;
+      }
+    }
+
+    // 标签页转入后台时暂停轮询，回到前台恢复；页面卸载时彻底清理
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        stopAutoRefresh();
+      } else if (hasLoadedData) {
+        startAutoRefresh();
+      }
+    });
+    window.addEventListener('pagehide', stopAutoRefresh);
 
     // 页面加载时初始化
     document.addEventListener('DOMContentLoaded', () => {
       // 进入页面即加载，不再需要手动点按钮
       loadDataManually();
+
+      // S-03：表格内交互统一事件委托，用户 id 只作为 data-* 值存在，
+      // 不再拼进内联 onclick（HTML 转义无法保护 JS 字符串上下文）。
+      const usersTbody = document.getElementById('users-table');
+      usersTbody.addEventListener('change', (event) => {
+        const checkbox = event.target.closest('input[data-action="select"]');
+        if (!checkbox || !usersTbody.contains(checkbox)) {
+          return;
+        }
+        toggleUserSelection(checkbox.dataset.userId, checkbox);
+      });
+      usersTbody.addEventListener('click', (event) => {
+        const button = event.target.closest('button[data-action]');
+        if (!button || !usersTbody.contains(button)) {
+          return;
+        }
+        event.stopPropagation();
+        const userId = button.dataset.userId;
+        if (!userId) {
+          return;
+        }
+        if (button.dataset.action === 'toggle') {
+          toggleUserDetails(userId);
+        } else if (button.dataset.action === 'quota') {
+          adjustQuota(userId);
+        } else if (button.dataset.action === 'status') {
+          toggleUserStatus(userId, button.dataset.enable !== '1');
+        }
+      });
       // 搜索框输入时实时搜索（使用防抖）
       const searchInput = document.getElementById('search-input');
       const debouncedSearch = debounce(() => {
@@ -660,23 +768,19 @@
       });
     });
 
-    // 菜单控制
+    // 菜单控制：开 / 关交给 dialog.js（它负责焦点陷阱、Esc、蒙层点击、焦点归还、背景 inert）
     const menuBtn = document.getElementById('menu-btn');
     const menuDropdown = document.getElementById('menu-dropdown');
+    const menuScrim = document.getElementById('menu-scrim');
+    const menuDialog = window.initDialog(menuDropdown, { opener: menuBtn, scrim: menuScrim, inert: true });
 
     menuBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      menuDropdown.classList.toggle('show');
-    });
-
-    // 点击页面其他地方关闭菜单
-    document.addEventListener('click', () => {
-      menuDropdown.classList.remove('show');
-    });
-
-    // 阻止菜单内点击事件冒泡
-    menuDropdown.addEventListener('click', (e) => {
-      e.stopPropagation();
+      if (menuDialog.isOpen()) {
+        menuDialog.close();
+      } else {
+        menuDialog.open();
+      }
     });
   </script>
 </body>

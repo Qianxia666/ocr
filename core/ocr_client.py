@@ -2,13 +2,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import random
 from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from typing import Any
 
 import aiohttp
 
 from core.image_utils import build_image_data_url
+from core.url_security import UnsafeAPIBaseURLError, validate_api_base_url
+
+_logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -30,8 +34,8 @@ class OCRServiceError(Exception):
         message: str,
         *,
         retryable: bool,
-        status_code: Optional[int] = None,
-        details: Optional[Dict[str, Any]] = None,
+        status_code: int | None = None,
+        details: dict[str, Any] | None = None,
     ):
         super().__init__(message)
         self.code = code
@@ -39,7 +43,7 @@ class OCRServiceError(Exception):
         self.status_code = status_code
         self.details = details or {}
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "code": self.code,
             "message": str(self),
@@ -77,10 +81,11 @@ def parse_markdown_content(raw: str) -> str:
     cleaned = raw.strip()
     if cleaned.startswith("```") and cleaned.endswith("```"):
         lines = cleaned.splitlines()
-        if len(lines) >= 2:
-            cleaned = "\n".join(lines[1:-1]).strip()
-        else:
-            cleaned = cleaned.strip("`").strip()
+        cleaned = (
+            "\n".join(lines[1:-1]).strip()
+            if len(lines) >= 2
+            else cleaned.strip("`").strip()
+        )
 
         lowered = cleaned.lower()
         if lowered.startswith("json"):
@@ -108,7 +113,7 @@ def parse_markdown_content(raw: str) -> str:
     return cleaned
 
 
-def _extract_raw_content(response_json: Dict[str, Any]) -> str:
+def _extract_raw_content(response_json: dict[str, Any]) -> str:
     choices = response_json.get("choices")
     if not isinstance(choices, list) or not choices:
         raise OCRServiceError(
@@ -144,7 +149,7 @@ def _extract_raw_content(response_json: Dict[str, Any]) -> str:
     raise OCRServiceError("OCR_RESPONSE_SHAPE", "OCR响应内容为空或格式不支持", retryable=False)
 
 
-def _build_payload(image_data: bytes, model: str, system_prompt: str, user_prompt: str) -> Dict[str, Any]:
+def _build_payload(image_data: bytes, model: str, system_prompt: str, user_prompt: str) -> dict[str, Any]:
     image_data_url = build_image_data_url(image_data)
     return {
         "messages": [
@@ -178,7 +183,7 @@ def _validate_config(config: OCRRequestConfig, image_data: bytes) -> None:
 def _classify_http_error(status_code: int, detail: str) -> OCRServiceError:
     detail_suffix = f": {detail}" if detail else ""
 
-    if status_code in (400,):
+    if status_code == 400:
         return OCRServiceError(
             "OCR_BAD_REQUEST",
             f"OCR请求参数错误{detail_suffix}",
@@ -227,15 +232,30 @@ async def request_ocr_markdown(
     *,
     system_prompt: str,
     user_prompt: str,
-    shared_session: Optional[aiohttp.ClientSession] = None,
+    shared_session: aiohttp.ClientSession | None = None,
     logger=None,
-    task_id: Optional[str] = None,
+    task_id: str | None = None,
 ) -> str:
     """Send OCR request with unified retry/error policy and return markdown text."""
     _validate_config(config, image_data)
 
-    if config.max_retries < 1:
-        config.max_retries = 1
+    # S2-05（出网终点兜底）：本函数是所有 OCR 请求真正发出 HTTP 的地方，而
+    # ``OCRRequestConfig`` 是公开 dataclass —— 新增调用方完全可以不经过
+    # ``core.ocr_policy.build_ocr_request_config`` 自行构造，从而绕过上游校验。
+    # 因此在拼 URL 之前再做一次 host 白名单校验：不在白名单 / 指向私网或云元数据
+    # 段一律拒绝并记 ERROR，**不静默降级**到默认域名（否则会把 Bearer api_key
+    # 悄悄发往另一个地址）。异常类型与其它出网点一致，便于上层统一处理。
+    try:
+        config.api_base_url = validate_api_base_url(
+            str(config.api_base_url or "").strip()
+        )
+    except UnsafeAPIBaseURLError as exc:
+        _logger.error(
+            "S2-05 拒绝出网：OCR 请求终点的 api_base_url 未通过安全校验: %s", exc
+        )
+        raise
+
+    config.max_retries = max(config.max_retries, 1)
 
     timeout = aiohttp.ClientTimeout(total=config.timeout_seconds)
     created_session = shared_session is None
@@ -248,7 +268,7 @@ async def request_ocr_markdown(
     request_url = f"{config.api_base_url.rstrip('/')}/v1/chat/completions"
     headers = {"Authorization": f"Bearer {config.api_key}"}
 
-    last_error: Optional[OCRServiceError] = None
+    last_error: OCRServiceError | None = None
     context = f" task={task_id}" if task_id else ""
 
     try:
@@ -280,7 +300,7 @@ async def request_ocr_markdown(
 
             except OCRServiceError as exc:
                 last_error = exc
-            except asyncio.TimeoutError as exc:
+            except TimeoutError as exc:
                 last_error = OCRServiceError(
                     "OCR_TIMEOUT",
                     "OCR请求超时",
@@ -316,7 +336,11 @@ async def request_ocr_markdown(
 
             await asyncio.sleep(_compute_retry_delay(config.retry_delay, attempt))
 
-        assert last_error is not None
+        if last_error is None:
+            # 防御性兜底：max_retries 已在函数入口钳到 >= 1，正常路径不可达。
+            # 不用 assert：python -O 会把它整条剥掉，随后 raise None 变成
+            # TypeError，把「配置错误」伪装成「客户端内部错误」。
+            raise RuntimeError("OCR retry loop produced no result; check max_retries")
         raise last_error
     finally:
         if created_session and session:

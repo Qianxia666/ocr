@@ -14,3 +14,7 @@ os.environ.setdefault(
 )
 os.environ.setdefault("PASSWORD", "")
 os.environ.setdefault("OPENAI_API_KEY", "")
+# 生产默认 fail-secure（core/auth.py:14 缺省即 Secure）；但 TestClient 的 base_url 是
+# http://testserver，httpx 不会回传 Secure Cookie，所有登录态用例都会 401。
+# 测试环境显式降级：真实环境变量仍可覆盖（setdefault）。
+os.environ.setdefault("SESSION_COOKIE_SECURE", "false")

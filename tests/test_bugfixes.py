@@ -1,17 +1,18 @@
 """针对已修复缺陷的回归测试。"""
+import sqlite3
 from pathlib import Path
 
 import pytest
 
-import core.password_hashing as password_hashing
+from core import password_hashing
 from core.password_hashing import hash_password, verify_password
 from models.database import (
     DatabaseManager,
+    IPTrackingModel,
     PageResultModel,
     TaskModel,
     TaskType,
     UserAgreementModel,
-    IPTrackingModel,
 )
 from models.user import RedemptionCodeModel, RegistrationTokenModel, UserModel
 
@@ -134,7 +135,7 @@ async def test_duplicate_redemption_is_blocked_by_db_constraint(tmp_path: Path):
     assert ok and pages == 5
 
     async with db.get_connection() as conn:
-        with pytest.raises(Exception):
+        with pytest.raises(sqlite3.IntegrityError):
             await conn.execute(
                 "INSERT INTO redemption_history (user_id, code, pages_granted, redeemed_at) "
                 "VALUES (?, ?, ?, ?)",

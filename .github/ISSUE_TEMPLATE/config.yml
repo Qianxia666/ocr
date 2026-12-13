@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全漏洞（请勿公开披露）
+    url: "https://github.com/Qianxia666/ocr/security/advisories/new"
+    about: 按 SECURITY.md 的流程提交私有 Advisory；公开 issue 中不要披露未修复的漏洞细节。
+  - name: 部署与使用问题
+    url: "https://github.com/Qianxia666/ocr/blob/main/README.md"
+    about: 零基础部署步骤、`.env` 各项含义、端口映射与常见启动失败原因都写在 README 里。
+  - name: HTTP API 与 WebSocket 说明
+    url: "https://github.com/Qianxia666/ocr/blob/main/README.md#http-api"
+    about: 提交任务、查询进度、导出结果的请求字段与 /ws 进度消息格式。

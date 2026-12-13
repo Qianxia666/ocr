@@ -5,10 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ title }}</title>
     <link rel="icon" href="{{ favicon_url }}" type="image/x-icon">
-    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="/static/vendor/tailwindcss-3.4.16.min.js"></script>
   <link rel="stylesheet" href="/static/console.css">
 </head>
 <body class="landing">
+    <!-- 跳转链接（WCAG 2.4.1）：键盘用户可一键跳过顶部导航，直达主内容 -->
+    <a class="skip-link" href="#main-content">跳到主内容</a>
     <nav class="topline">
         <div class="topline-inner">
             <a class="mark" href="/">
@@ -25,21 +27,24 @@
     </nav>
 
     <div id="broadcast-bar" class="hidden broadcast" style="top: 76px;">
-        <a id="broadcast-link" href="#" target="_blank" class="broadcast-link">
+        <a id="broadcast-link" href="#" target="_blank" rel="noopener noreferrer" class="broadcast-link">
             <span id="broadcast-message" class="broadcast-text"></span>
             <span id="broadcast-emoji" class="broadcast-emoji"></span>
             <span class="broadcast-arrow" aria-hidden="true">→</span>
         </a>
     </div>
 
-    <div class="dot-rail" aria-hidden="true">
-        <div class="nav-dot active" onclick="scrollToSection(0)"></div>
-        <div class="nav-dot" onclick="scrollToSection(1)"></div>
-        <div class="nav-dot" onclick="scrollToSection(2)"></div>
-        <div class="nav-dot" onclick="scrollToSection(3)"></div>
-    </div>
+    <!-- 右侧刻度导航：原来是 4 个「无 tabindex 的 div + 祖先 aria-hidden="true"」，
+         键盘用户 Tab 不到、读屏用户整块被 aria-hidden 从可访问性树里摘掉。
+         改成 nav + 原生 button：Tab 可达、Enter/Space 原生触发、aria-label 说明落点。 -->
+    <nav class="dot-rail" aria-label="页面小节导航">
+        <button type="button" class="nav-dot active" aria-current="true" aria-label="跳到第 1 节：概述" onclick="scrollToSection(0)"></button>
+        <button type="button" class="nav-dot" aria-label="跳到第 2 节：能力" onclick="scrollToSection(1)"></button>
+        <button type="button" class="nav-dot" aria-label="跳到第 3 节：流程" onclick="scrollToSection(2)"></button>
+        <button type="button" class="nav-dot" aria-label="跳到第 4 节：开始" onclick="scrollToSection(3)"></button>
+    </nav>
 
-    <main class="landing-main">
+    <main class="landing-main" id="main-content" tabindex="-1">
 
         <section class="section hero" id="section-0">
             <div class="hero-grid">
@@ -62,7 +67,7 @@
                     </dl>
                 </div>
 
-                <aside class="hero-panel">
+                <div class="hero-panel">
                     <div class="panel-head">
                         <span>识别输出</span>
                         <span class="panel-tag">markdown</span>
@@ -85,7 +90,7 @@
                         <span>pages 1 / 1</span>
                         <span>1.8 s</span>
                     </div>
-                </aside>
+                </div>
             </div>
         </section>
 
@@ -124,15 +129,15 @@
             <ol class="flow">
                 <li>
                     <b>1</b>
-                    <div><h4>注册或兑换</h4><p>创建账号，或用激活码兑换识别页数。</p></div>
+                    <div><h3>注册或兑换</h3><p>创建账号，或用激活码兑换识别页数。</p></div>
                 </li>
                 <li>
                     <b>2</b>
-                    <div><h4>上传文件</h4><p>图片直接识别；PDF 自动拆页排队。</p></div>
+                    <div><h3>上传文件</h3><p>图片直接识别；PDF 自动拆页排队。</p></div>
                 </li>
                 <li>
                     <b>3</b>
-                    <div><h4>取走结果</h4><p>逐页查看识别文本，复制或导出 Markdown。</p></div>
+                    <div><h3>取走结果</h3><p>逐页查看识别文本，复制或导出 Markdown。</p></div>
                 </li>
             </ol>
         </section>
@@ -199,7 +204,9 @@
         function scrollToSection(index) {
             const section = document.getElementById(`section-${index}`);
             if (section) {
-                section.scrollIntoView({ behavior: 'smooth' });
+                // prefers-reduced-motion: reduce 时不做平滑滚动（前庭敏感用户，WCAG 2.3.3）
+                const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                section.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth' });
             }
         }
 
@@ -219,11 +226,15 @@
                     }
                 });
 
+                // 视觉的 active 与语义的 aria-current 必须同步，否则读屏听到的
+                // 「当前小节」和眼睛看到的高亮线不一致。
                 navDots.forEach((dot, index) => {
-                    if (index === currentSection) {
-                        dot.classList.add('active');
+                    const on = index === currentSection;
+                    dot.classList.toggle('active', on);
+                    if (on) {
+                        dot.setAttribute('aria-current', 'true');
                     } else {
-                        dot.classList.remove('active');
+                        dot.removeAttribute('aria-current');
                     }
                 });
             }, 100);

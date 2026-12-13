@@ -1,14 +1,119 @@
 import asyncio
+import contextlib
 import logging
-from typing import Dict, Any, Optional, Callable
-from dataclasses import dataclass
-from datetime import datetime, timezone
-import time
+import math
 import os
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
 
-from models.database import TaskStatus, TaskType, task_model, page_result_model
+from models.database import TaskStatus, TaskType, page_result_model, task_model
 
 logger = logging.getLogger(__name__)
+
+# worker 任务超时的默认值与「不超时」哨兵。
+DEFAULT_WORKER_TIMEOUT: float = 300.0
+# None 表示不设超时（无限等待）。对外用它替代 float('inf') 作为显式语义。
+NO_WORKER_TIMEOUT: float | None = None
+
+
+def normalize_worker_timeout(value: Any,
+                             default: float = DEFAULT_WORKER_TIMEOUT,
+                             source: str = "worker_timeout") -> float | None:
+    """把任意来源的 worker 超时配置归一化为 asyncio.wait_for 可用的值。
+
+    返回值语义：
+      - None  -> 不设超时（调用方必须直接 await 任务，不得走 wait_for）；
+      - float -> 生效的超时秒数（恒为正数）。
+
+    归一化规则（每条都有对应回归用例）：
+      - None / +inf  -> None，无限等待。inf 与 None 等价，避免把「无超时」写成
+        浮点魔法值再依赖 CPython 对超大 timeout 的内部 clamp 行为；
+      - NaN / -inf / 非数值 / <= 0 -> 回退到 default 并留 warning。
+        0 与负数会让**所有**任务在拿到手的一瞬间超时，NaN 则会让比较恒为 False
+        （静默失去超时保护），都属于危险误配，不能当「无超时」处理。
+    """
+    if value is None:
+        return None
+
+    try:
+        timeout = float(value)
+    except (TypeError, ValueError):
+        logger.warning("%s 非法(%r)，回退默认 %ss", source, value, default)
+        return default
+
+    if math.isnan(timeout):
+        logger.warning("%s 为 NaN，回退默认 %ss", source, default)
+        return default
+
+    if math.isinf(timeout):
+        if timeout > 0:
+            return None
+        logger.warning("%s 为 -inf，回退默认 %ss", source, default)
+        return default
+
+    if timeout <= 0:
+        logger.warning("%s 非正数(%s)，回退默认 %ss", source, timeout, default)
+        return default
+
+    return timeout
+
+
+# 并发区间的默认值（与 WorkerPool.__init__ 的历史默认保持一致）。
+DEFAULT_MIN_WORKERS: int = 1
+DEFAULT_MAX_WORKERS: int = 5
+
+
+def _coerce_worker_count(value: Any, default: int, field: str) -> int:
+    """把单个并发数归一化为 >= 1 的整数；非法/非正数回退 default。"""
+    if isinstance(value, bool):
+        # bool 是 int 的子类，True/False 当并发数属于误配，按默认值处理
+        logger.warning("%s 传入布尔值(%r)，回退默认 %s", field, value, default)
+        return default
+    try:
+        count = int(value)
+    except (TypeError, ValueError):
+        logger.warning("%s 非法(%r)，回退默认 %s", field, value, default)
+        return default
+    if count < 1:
+        logger.warning("%s 非正数(%s)，回退默认 %s", field, count, default)
+        return default
+    return count
+
+
+def normalize_pool_bounds(min_workers: Any, max_workers: Any,
+                          *, name: str = "worker pool") -> tuple[int, int]:
+    """把任意来源的 (min_workers, max_workers) 归一化为合法并发区间。
+
+    背景：构造函数原样保存参数，于是
+      - `min_workers > max_workers` 时，`scale_workers()` 里的
+        `max(min_workers, min(target, max_workers))` 恒等于 min_workers，
+        目标并发永远大于 max_workers，上限彻底失效（缩容永远不生效）；
+      - `min_workers <= 0` 时 `start()` 用 `range(min_workers)` 启动 0 个 worker，
+        池「启动成功」但没有任何消费者，任务永久滞留；
+      - `'4'` / `None` 等非整数值则把错误推迟到运行期比较时才炸。
+
+    归一化规则（每条都有对应回归用例）：
+      - 非整数 / 布尔 / < 1 -> 回退默认值（min=1, max=5）并留 warning；
+      - min > max -> 判定为 min/max 颠倒，交换后使用并留 warning：
+        既保住两个数值量级，又得到一个可缩放的真实区间（而不是压成一个点）。
+
+    返回 (min_workers, max_workers)，恒满足 1 <= min_workers <= max_workers。
+    """
+    resolved_min = _coerce_worker_count(min_workers, DEFAULT_MIN_WORKERS, f"{name} min_workers")
+    resolved_max = _coerce_worker_count(max_workers, DEFAULT_MAX_WORKERS, f"{name} max_workers")
+
+    if resolved_min > resolved_max:
+        logger.warning(
+            "%s 并发区间颠倒(min=%s > max=%s)，按 (min=%s, max=%s) 处理",
+            name, resolved_min, resolved_max, resolved_max, resolved_min,
+        )
+        resolved_min, resolved_max = resolved_max, resolved_min
+
+    return resolved_min, resolved_max
+
 
 @dataclass
 class TaskItem:
@@ -19,13 +124,14 @@ class TaskItem:
     file_name: str
     file_size: int
     total_pages: int = 1
-    metadata: Optional[Dict[str, Any]] = None
+    metadata: dict[str, Any] | None = None
     priority: int = 0  # 优先级，数字越小优先级越高
-    created_at: datetime = None
-    
+    # __post_init__ 会补默认值，允许调用方显式传 None
+    created_at: datetime | None = None
+
     def __post_init__(self):
         if self.created_at is None:
-            self.created_at = datetime.now(timezone.utc)
+            self.created_at = datetime.now(UTC)
 
 class TaskQueue:
     """基于asyncio.Queue的任务队列系统"""
@@ -35,13 +141,19 @@ class TaskQueue:
         初始化任务队列
         :param maxsize: 队列最大大小，0表示无限制
         """
-        self._queue = asyncio.PriorityQueue(maxsize=maxsize)
-        self._pending_tasks: Dict[str, TaskItem] = {}
-        self._processing_tasks: Dict[str, TaskItem] = {}
-        self._completed_tasks: Dict[str, TaskItem] = {}
-        self._failed_tasks: Dict[str, TaskItem] = {}
-        self._cancelled_tasks: Dict[str, TaskItem] = {}
-        self._lock = asyncio.Lock()
+        self._maxsize = maxsize
+        # asyncio.Queue/Lock 首次 await 时会绑定当时的事件循环；模块级队列被
+        # 多个事件循环（测试、多轮 asyncio.run）复用时必须重建，否则报
+        # "bound to a different event loop"。这里只记录尺寸，真正的原语在
+        # 首次使用时按当前运行中的循环懒创建。
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._queue_obj: asyncio.PriorityQueue | None = None
+        self._lock_obj: asyncio.Lock | None = None
+        self._pending_tasks: dict[str, TaskItem] = {}
+        self._processing_tasks: dict[str, TaskItem] = {}
+        self._completed_tasks: dict[str, TaskItem] = {}
+        self._failed_tasks: dict[str, TaskItem] = {}
+        self._cancelled_tasks: dict[str, TaskItem] = {}
         self._task_counter = 0
 
         # 统计信息
@@ -49,12 +161,111 @@ class TaskQueue:
             'total_added': 0,
             'total_processed': 0,
             'total_failed': 0,
-            'queue_start_time': datetime.now(timezone.utc)
+            'queue_start_time': datetime.now(UTC)
         }
+
+        # 导入期通常没有运行中的事件循环，此处为 no-op；在循环内构造时立即绑定
+        self._ensure_loop_bound()
 
         logger.info("任务队列初始化完成")
 
-    def _get_log_prefix(self, task_id: str = None, task_item: TaskItem = None) -> str:
+    @property
+    def _queue(self) -> asyncio.PriorityQueue:
+        """内部优先队列（懒创建；首次访问若尚未绑定则按当前循环建立）"""
+        if self._queue_obj is None:
+            self._queue_obj = asyncio.PriorityQueue(maxsize=self._maxsize)
+        return self._queue_obj
+
+    @property
+    def _lock(self) -> asyncio.Lock:
+        """队列互斥锁（懒创建，与队列同生命周期）"""
+        if self._lock_obj is None:
+            self._lock_obj = asyncio.Lock()
+        return self._lock_obj
+
+    def _ensure_loop_bound(self) -> None:
+        """确保内部原语属于当前运行的事件循环（同步、幂等）。
+
+        无运行中的循环时保持未绑定，推迟到首次真实使用；检测到循环变化时
+        重建队列与锁（旧循环的 asyncio 原语无法跨循环 await）。
+        """
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+
+        if (self._loop is loop
+                and self._queue_obj is not None
+                and self._lock_obj is not None):
+            return
+
+        self._rebind_loop(loop)
+
+    def _rebind_loop(self, loop: asyncio.AbstractEventLoop | None = None) -> None:
+        """在当前事件循环重建队列与锁，并把 pending 任务按原优先级重新入队。
+
+        重建后仍保证「每个队列名只存在一个实例」：旧的原语只被丢弃，
+        后续所有访问都走 self._queue / self._lock。
+        """
+        loop = loop or asyncio.get_running_loop()
+        previous_loop = self._loop
+        self._loop = loop
+        self._queue_obj = asyncio.PriorityQueue(maxsize=self._maxsize)
+        self._lock_obj = asyncio.Lock()
+
+        # pending 任务在内存字典中仍有效，按 (优先级, 创建时间) 恢复入队顺序
+        pending = sorted(
+            self._pending_tasks.items(),
+            key=lambda kv: (
+                kv[1].priority,
+                kv[1].created_at or datetime.min.replace(tzinfo=UTC),
+            ),
+        )
+        for offset, (task_id, item) in enumerate(pending):
+            try:
+                self._queue_obj.put_nowait((item.priority, offset, item))
+            except asyncio.QueueFull:
+                logger.error(f"重建队列时重新入队失败（队列已满）: {task_id}")
+                break
+
+        if previous_loop is not None and previous_loop is not loop:
+            logger.warning(
+                f"任务队列检测到事件循环变更，已重建队列原语并重新入队 {len(pending)} 个 pending 任务"
+            )
+
+    async def _get_item(self, timeout: float | None) -> Any:
+        """从内部优先队列取出一个元素（保持原有超时语义）。
+
+        取值前先做一次事件循环校验：即使某个调用点忘了先走 _ensure_loop_bound，
+        也能在真正 await 之前完成任务队列重建，避免跨循环 RuntimeError 冒泡到
+        get() 的异常分支、污染 ERROR 日志（QC-15）。
+        """
+        self._ensure_loop_bound()
+        # 必须用 `is not None` 判空：`if timeout:` 会把 timeout=0 当成假值，
+        # 退化为「无限等待」，调用方给出的截止时间被静默忽略（QC-01）。
+        if timeout is not None:
+            return await asyncio.wait_for(self._queue.get(), timeout=timeout)
+        return await self._queue.get()
+
+    async def _dequeue(self, timeout: float | None) -> Any:
+        """取任务；若原语仍绑定在旧循环，重建后重试一次，避免污染 ERROR 日志。"""
+        try:
+            return await self._get_item(timeout)
+        except RuntimeError as exc:
+            if "bound to a different event loop" not in str(exc):
+                raise
+            logger.warning("任务队列仍绑定在旧事件循环，已重建队列并重试取任务")
+            self._rebind_loop()
+            return await self._get_item(timeout)
+
+    def _mark_queue_done(self) -> None:
+        """平衡 get()/task_done() 计数；队列重建后未完成计数可能已归零。"""
+        try:
+            self._queue.task_done()
+        except ValueError:
+            logger.debug("队列未完成任务计数已重置，忽略多余的 task_done()")
+
+    def _get_log_prefix(self, task_id: str | None = None, task_item: TaskItem = None) -> str:
         """获取日志前缀（包含文件名）"""
         if task_item and task_item.file_name:
             return f"[{task_item.file_name}] "
@@ -82,6 +293,7 @@ class TaskQueue:
         :param task_item: 任务项
         :return: 是否添加成功
         """
+        self._ensure_loop_bound()
         try:
             async with self._lock:
                 if self._contains_task_locked(task_item.task_id):
@@ -140,22 +352,20 @@ class TaskQueue:
 
             logger.info(f"任务 {task_item.task_id} 已添加到队列 (优先级: {task_item.priority})")
             return True
-                
+
         except Exception as e:
             logger.error(f"添加任务到队列失败 {task_item.task_id}: {e}")
             return False
-    
-    async def get(self, timeout: Optional[float] = None) -> Optional[TaskItem]:
+
+    async def get(self, timeout: float | None = None) -> TaskItem | None:
         """
         从队列获取任务
         :param timeout: 超时时间（秒）
         :return: 任务项或None
         """
+        self._ensure_loop_bound()
         try:
-            if timeout:
-                priority_tuple = await asyncio.wait_for(self._queue.get(), timeout=timeout)
-            else:
-                priority_tuple = await self._queue.get()
+            priority_tuple = await self._dequeue(timeout)
 
             task_item = priority_tuple[2]  # 获取TaskItem
 
@@ -165,7 +375,7 @@ class TaskQueue:
                     del self._pending_tasks[task_item.task_id]
                     self._processing_tasks[task_item.task_id] = task_item
                 else:
-                    self._queue.task_done()
+                    self._mark_queue_done()
                     logger.warning(f"任务 {task_item.task_id} 不在pending状态")
                     return None
 
@@ -178,16 +388,16 @@ class TaskQueue:
             logger.info(f"[{task_item.file_name}] 任务 {task_item.task_id} 开始处理")
             return task_item
 
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return None
         except Exception as e:
             logger.error(f"从队列获取任务失败: {e}")
             return None
-    
-    async def task_done(self, task_id: str, success: bool = True, 
-                       error_message: Optional[str] = None,
-                       result_summary: Optional[Dict[str, Any]] = None,
-                       final_status: Optional[TaskStatus] = None) -> bool:
+
+    async def task_done(self, task_id: str, success: bool = True,
+                       error_message: str | None = None,
+                       result_summary: dict[str, Any] | None = None,
+                       final_status: TaskStatus | None = None) -> bool:
         """
         标记任务完成
         :param task_id: 任务ID
@@ -196,10 +406,11 @@ class TaskQueue:
         :param result_summary: 结果摘要
         :return: 是否标记成功
         """
+        self._ensure_loop_bound()
         try:
-            task_item: Optional[TaskItem] = None
-            status: Optional[TaskStatus] = None
-            temp_file_path: Optional[str] = None
+            task_item: TaskItem | None = None
+            status: TaskStatus | None = None
+            temp_file_path: str | None = None
 
             async with self._lock:
                 # 首先检查任务是否在 processing 队列中
@@ -244,26 +455,31 @@ class TaskQueue:
 
             if temp_file_path:
                 try:
-                    if os.path.exists(temp_file_path):
-                        os.unlink(temp_file_path)
-                        status_label = '成功' if status == TaskStatus.COMPLETED else ('取消' if status == TaskStatus.CANCELLED else '失败')
+                    if await asyncio.to_thread(os.path.exists, temp_file_path):
+                        await asyncio.to_thread(os.unlink, temp_file_path)
+                        status_label = (
+                            '成功'
+                            if status == TaskStatus.COMPLETED
+                            else ('取消' if status == TaskStatus.CANCELLED else '失败')
+                        )
                         logger.info(f"已清理临时文件 {temp_file_path} (任务{status_label})")
                     else:
                         logger.debug(f"临时文件已不存在: {temp_file_path}")
                 except Exception as e:
                     logger.warning(f"清理临时文件失败 {temp_file_path}: {e}")
 
-            self._queue.task_done()
+            self._mark_queue_done()
             return True
 
         except Exception as e:
             logger.error(f"标记任务完成失败 {task_id}: {e}")
             return False
-    
+
 
 
     async def cancel_task(self, task_id: str, reason: str = "任务已取消") -> bool:
         """取消队列中的等待任务"""
+        self._ensure_loop_bound()
         task_item = None
         cleanup_file = None
         try:
@@ -303,8 +519,8 @@ class TaskQueue:
 
             if cleanup_file:
                 try:
-                    if os.path.exists(cleanup_file):
-                        os.unlink(cleanup_file)
+                    if await asyncio.to_thread(os.path.exists, cleanup_file):
+                        await asyncio.to_thread(os.unlink, cleanup_file)
                         logger.info(f"取消pending任务清理临时文件: {cleanup_file} (任务: {task_id})")
                 except Exception as e:
                     logger.warning(f"取消任务清理临时文件失败 {cleanup_file}: {e}")
@@ -316,28 +532,30 @@ class TaskQueue:
             logger.error(f"取消任务失败 {task_id}: {e}")
             return False
 
-    async def get_task_status(self, task_id: str) -> Optional[str]:
+    async def get_task_status(self, task_id: str) -> str | None:
         """获取任务状态"""
+        self._ensure_loop_bound()
         async with self._lock:
             if task_id in self._pending_tasks:
                 return "pending"
-            elif task_id in self._processing_tasks:
+            if task_id in self._processing_tasks:
                 return "processing"
-            elif task_id in self._completed_tasks:
+            if task_id in self._completed_tasks:
                 return "completed"
-            elif task_id in self._cancelled_tasks:
+            if task_id in self._cancelled_tasks:
                 return "cancelled"
-            elif task_id in self._failed_tasks:
+            if task_id in self._failed_tasks:
                 return "failed"
 
         # 从数据库查询（锁外）
         task = await task_model.get_task(task_id)
         return task['status'] if task else None
-    
-    async def get_queue_stats(self) -> Dict[str, Any]:
+
+    async def get_queue_stats(self) -> dict[str, Any]:
         """获取队列统计信息"""
+        self._ensure_loop_bound()
         async with self._lock:
-            current_time = datetime.now(timezone.utc)
+            current_time = datetime.now(UTC)
             uptime = (current_time - self._stats['queue_start_time']).total_seconds()
 
             return {
@@ -352,48 +570,49 @@ class TaskQueue:
                 'uptime_seconds': uptime,
                 'processing_rate': self._stats['total_processed'] / uptime if uptime > 0 else 0
             }
-    
+
     async def clear_completed_tasks(self, max_age_hours: int = 24) -> int:
         """
         清理已完成的旧任务
         :param max_age_hours: 最大保留时间（小时）
         :return: 清理的任务数量
         """
+        self._ensure_loop_bound()
         try:
             async with self._lock:
-                current_time = datetime.now(timezone.utc)
+                current_time = datetime.now(UTC)
                 cleared_count = 0
-                
+
                 # 清理completed_tasks
                 to_remove = []
                 for task_id, task_item in self._completed_tasks.items():
                     age_hours = (current_time - task_item.created_at).total_seconds() / 3600
                     if age_hours > max_age_hours:
                         to_remove.append(task_id)
-                
+
                 for task_id in to_remove:
                     del self._completed_tasks[task_id]
                     cleared_count += 1
-                
+
                 # 清理failed_tasks
                 to_remove = []
                 for task_id, task_item in self._failed_tasks.items():
                     age_hours = (current_time - task_item.created_at).total_seconds() / 3600
                     if age_hours > max_age_hours:
                         to_remove.append(task_id)
-                
+
                 for task_id in to_remove:
                     del self._failed_tasks[task_id]
                     cleared_count += 1
-                
+
                 logger.info(f"清理了 {cleared_count} 个旧任务")
                 return cleared_count
-                
+
         except Exception as e:
             logger.error(f"清理旧任务失败: {e}")
             return 0
-    
-    async def restore_from_database(self, on_abandoned: Optional[Callable[[Dict[str, Any]], Any]] = None) -> int:
+
+    async def restore_from_database(self, on_abandoned: Callable[[dict[str, Any]], Any] | None = None) -> int:
         """
         从数据库恢复未完成的任务到队列
         程序异常终止后恢复时，删除临时文件并标记任务为失败
@@ -428,9 +647,9 @@ class TaskQueue:
                 # 如果任务处于processing状态（程序异常终止时留下的）
                 if task_data['status'] == 'processing':
                     # 清理临时文件
-                    if temp_file_path and os.path.exists(temp_file_path):
+                    if temp_file_path and await asyncio.to_thread(os.path.exists, temp_file_path):
                         try:
-                            os.unlink(temp_file_path)
+                            await asyncio.to_thread(os.unlink, temp_file_path)
                             logger.info(f"已清理异常终止任务的临时文件: {temp_file_path} (任务: {task_id})")
                         except Exception as e:
                             logger.warning(f"清理临时文件失败 {temp_file_path}: {e}")
@@ -448,9 +667,9 @@ class TaskQueue:
                 # 如果任务处于pending状态
                 elif task_data['status'] == 'pending':
                     # 也清理pending任务的临时文件，因为文件数据无法恢复
-                    if temp_file_path and os.path.exists(temp_file_path):
+                    if temp_file_path and await asyncio.to_thread(os.path.exists, temp_file_path):
                         try:
-                            os.unlink(temp_file_path)
+                            await asyncio.to_thread(os.unlink, temp_file_path)
                             logger.info(f"已清理pending任务的临时文件: {temp_file_path} (任务: {task_id})")
                         except Exception as e:
                             logger.warning(f"清理临时文件失败 {temp_file_path}: {e}")
@@ -473,7 +692,7 @@ class TaskQueue:
             return 0
 
     @staticmethod
-    async def _notify_abandoned(on_abandoned, task_data: Dict[str, Any]) -> None:
+    async def _notify_abandoned(on_abandoned, task_data: dict[str, Any]) -> None:
         """调用放弃任务回调，回调失败不影响恢复流程。"""
         try:
             await on_abandoned(task_data)
@@ -493,22 +712,32 @@ class WorkerPool:
                  name: str = 'default'):
         """Configure worker pool"""
         self.task_queue = task_queue
-        self.min_workers = min_workers
-        self.max_workers = max_workers
-        self.worker_timeout = worker_timeout
+        # 构造期即归一化并发区间：原实现原样保存，min > max 会让
+        # scale_workers() 的 clamp 恒等于 min，上限失效；min <= 0 会启动 0 个 worker。
+        self.min_workers, self.max_workers = normalize_pool_bounds(
+            min_workers, max_workers, name=f"worker pool '{name}'"
+        )
         self.name = name
         self._log_prefix = f"[{self.name}] "
 
-        self._workers: Dict[str, asyncio.Task] = {}
-        self._worker_stats: Dict[str, Dict[str, Any]] = {}
-        self._active_tasks: Dict[str, asyncio.Task] = {}
-        self._cancellation_reasons: Dict[str, str] = {}
+        # 超时配置在入口处归一化：None / +inf -> None（不超时），
+        # 非法值与非正数 -> DEFAULT_WORKER_TIMEOUT。原实现原样保存，
+        # worker_timeout=0 会让每个任务瞬间超时，worker_timeout='abc'
+        # 会让任务在 wait_for 里抛 TypeError 被记成 task error。
+        self.worker_timeout = normalize_worker_timeout(
+            worker_timeout, source=f"{self.name} pool worker_timeout"
+        )
+
+        self._workers: dict[str, asyncio.Task] = {}
+        self._worker_stats: dict[str, dict[str, Any]] = {}
+        self._active_tasks: dict[str, asyncio.Task] = {}
+        self._cancellation_reasons: dict[str, str] = {}
         self._running = False
         self._lock = asyncio.Lock()
-        self._task_processor: Optional[Callable] = None
-        self._desired_workers = min_workers
+        self._task_processor: Callable | None = None
+        self._desired_workers = self.min_workers
 
-        self._log('info', f'worker pool ready (min={min_workers}, max={max_workers})')
+        self._log('info', f'worker pool ready (min={self.min_workers}, max={self.max_workers})')
 
     def _log(self, level: str, message: str):
         getattr(logger, level)(f"{self._log_prefix}{message}")
@@ -559,7 +788,7 @@ class WorkerPool:
             task = asyncio.create_task(self._worker_loop(worker_id))
             self._workers[worker_id] = task
             self._worker_stats[worker_id] = {
-                'started_at': datetime.now(timezone.utc),
+                'started_at': datetime.now(UTC),
                 'tasks_processed': 0,
                 'last_task_at': None,
                 'status': 'idle'
@@ -569,7 +798,7 @@ class WorkerPool:
 
     async def _stop_worker(self, worker_id: str):
         """Cancel worker task"""
-        worker_task: Optional[asyncio.Task] = None
+        worker_task: asyncio.Task | None = None
         async with self._lock:
             if worker_id in self._workers:
                 worker_task = self._workers[worker_id]
@@ -578,10 +807,8 @@ class WorkerPool:
             return
 
         worker_task.cancel()
-        try:
+        with contextlib.suppress(asyncio.CancelledError):
             await worker_task
-        except asyncio.CancelledError:
-            pass
 
         async with self._lock:
             self._workers.pop(worker_id, None)
@@ -625,17 +852,26 @@ class WorkerPool:
                     async with self._lock:
                         if worker_id in self._worker_stats:
                             self._worker_stats[worker_id]['status'] = 'processing'
-                            self._worker_stats[worker_id]['last_task_at'] = datetime.now(timezone.utc)
+                            self._worker_stats[worker_id]['last_task_at'] = datetime.now(UTC)
 
                     start_time = time.time()
                     processing_task = asyncio.create_task(self._task_processor(task_item))
                     async with self._lock:
                         self._active_tasks[task_item.task_id] = processing_task
+                    # 每轮重新归一化：self.worker_timeout 可能在运行期被改配
+                    worker_timeout = normalize_worker_timeout(
+                        self.worker_timeout, source=f"{self.name} pool worker_timeout"
+                    )
                     try:
-                        result = await asyncio.wait_for(
-                            processing_task,
-                            timeout=self.worker_timeout
-                        )
+                        if worker_timeout is None:
+                            # None / +inf：显式不设超时，直接 await 任务协程。
+                            # 不走 wait_for，避免把 float('inf') 塞进定时器。
+                            result = await processing_task
+                        else:
+                            result = await asyncio.wait_for(
+                                processing_task,
+                                timeout=worker_timeout
+                            )
 
                         processing_time = time.time() - start_time
 
@@ -661,13 +897,20 @@ class WorkerPool:
                             final_status=TaskStatus.CANCELLED
                         )
                         self._log('info', f'worker {worker_id} cancelled task {task_item.task_id}: {reason}')
-                    except asyncio.TimeoutError:
-                        error_msg = f'task timeout (>{self.worker_timeout}s)'
+                    except TimeoutError:
+                        error_msg = f'task timeout (>{worker_timeout}s)'
+                        # 超时后取消并回收任务；CancelledError 属预期结果，
+                        # 但其他异常仍需留痕，避免真正的工作协程错误被静默丢弃。
                         processing_task.cancel()
                         try:
                             await processing_task
-                        except Exception:
+                        except asyncio.CancelledError:
                             pass
+                        except Exception:
+                            self._log(
+                                'warning',
+                                f'worker {worker_id} task {task_item.task_id} raised while being cancelled',
+                            )
                         await self.task_queue.task_done(
                             task_item.task_id,
                             success=False,
@@ -715,8 +958,8 @@ class WorkerPool:
             await processing_task
         except asyncio.CancelledError:
             pass
-        except Exception:
-            pass
+        except Exception as exc:
+            self._log('warning', f'task {task_id} raised while awaiting cancel: {exc}')
         return True
 
     async def scale_workers(self, target_count: int) -> bool:
@@ -740,7 +983,10 @@ class WorkerPool:
                     await self._start_worker(f"worker-{i}")
                 self._log('info', f'scaled up to {target_count} worker(s)')
             else:
-                self._log('info', f'scale down requested to {target_count} worker(s); idle workers will retire gracefully')
+                self._log(
+                    'info',
+                    f'scale down requested to {target_count} worker(s); idle workers will retire gracefully',
+                )
 
             return True
 
@@ -748,7 +994,7 @@ class WorkerPool:
             self._log('error', f'failed to scale workers: {e}')
             return False
 
-    async def get_worker_stats(self) -> Dict[str, Any]:
+    async def get_worker_stats(self) -> dict[str, Any]:
         """Return worker stats"""
         async with self._lock:
             stats = {

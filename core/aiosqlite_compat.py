@@ -7,12 +7,13 @@ The fallback mirrors only the API surface used by this project.
 from __future__ import annotations
 
 try:  # pragma: no cover - exercised when dependency is installed
-    from aiosqlite import *  # type: ignore  # noqa: F401,F403
+    from aiosqlite import *  # type: ignore
     from aiosqlite import Connection, Cursor, Row, connect  # type: ignore
 except ImportError:  # pragma: no cover - covered by project smoke tests here
     import asyncio
     import sqlite3
-    from typing import Any, Iterable, Optional
+    from collections.abc import Iterable
+    from typing import Any
 
     Row = sqlite3.Row
 
@@ -25,7 +26,7 @@ except ImportError:  # pragma: no cover - covered by project smoke tests here
             return self._cursor.rowcount
 
         @property
-        def lastrowid(self) -> Optional[int]:
+        def lastrowid(self) -> int | None:
             return self._cursor.lastrowid
 
         async def fetchone(self):
@@ -45,7 +46,7 @@ except ImportError:  # pragma: no cover - covered by project smoke tests here
             return False
 
     class _ExecuteContext:
-        def __init__(self, connection: "Connection", sql: str, parameters: Iterable[Any] | None):
+        def __init__(self, connection: Connection, sql: str, parameters: Iterable[Any] | None):
             self._connection = connection
             self._sql = sql
             self._parameters = parameters

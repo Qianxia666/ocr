@@ -5,67 +5,86 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{{ title }}</title>
   <link rel="icon" href="{{ favicon_url }}" type="image/x-icon">
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="/static/vendor/tailwindcss-3.4.16.min.js"></script>
+  <!-- 富文本消毒器：固定版本 + SRI，与 web.html 保持完全一致。本页现有 sink 全部是纯文本字段走 escapeHtml，
+       这里预置依赖是为了让 purifyHtml 不会因为 DOMPurify 缺失而静默降级成纯文本，接入富文本时无需再改 <head> -->
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.5.1/dist/purify.min.js"
+          integrity="sha384-0wW2WsM7JTc/TTsxe+kNSzU+dvZH64ADzDeTAofsegjyZ0zHFqR13c2PNlRYidAV"
+          crossorigin="anonymous" defer></script>
+  <!-- 输出安全工具：escapeHtml / purifyHtml（全站单一实现，见 /static/sanitize.js） -->
+  <script src="/static/sanitize.js"></script>
+  <!-- 非阻塞轻提示（aria-live="polite"）：替代 alert 弹窗，必须早于内联脚本加载 -->
+  <script src="/static/toast.js"></script>
+  <!-- 弹层可访问性内核：焦点陷阱 / Esc 关闭 / 焦点归还 / 背景 inert，必须早于内联脚本 -->
+  <script src="/static/dialog.js"></script>
   <link rel="stylesheet" href="/static/console.css">
 </head>
 <body class="h-screen bg-gradient-to-br from-blue-50 via-white to-blue-50 flex flex-col overflow-hidden">
+  <!-- 跳转链接（WCAG 2.4.1）：键盘用户可一键跳过顶栏菜单，直达主内容 -->
+  <a class="skip-link" href="#main-content">跳到主内容</a>
+
   <!-- 顶栏 -->
   <header class="bg-white border-b border-blue-200 shadow-sm flex-shrink-0 z-40">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 sm:py-3.5 flex items-center justify-between relative">
       <h1 class="text-lg sm:text-xl md:text-2xl font-bold text-blue-700">令牌注册管理</h1>
 
       <!-- 菜单按钮 -->
-      <button id="menu-btn" class="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center hover:bg-blue-50 active:bg-blue-100 rounded-lg transition-all duration-200 flex-shrink-0">
-        <svg class="w-6 h-6 sm:w-6 sm:h-6 text-blue-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <button id="menu-btn" type="button" aria-label="打开菜单" aria-expanded="false" aria-controls="menu-dropdown" class="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center hover:bg-blue-50 active:bg-blue-100 rounded-lg transition-all duration-200 flex-shrink-0">
+        <svg aria-hidden="true" class="w-6 h-6 sm:w-6 sm:h-6 text-blue-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/>
         </svg>
       </button>
 
-      <!-- 下拉菜单 -->
-      <div id="menu-dropdown">
-        <div class="menu-item" onclick="window.location.href='{{ password_prefix }}/admin'">
-          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <!-- 下拉菜单：真 dialog 语义；焦点陷阱 / Esc / 蒙层 / 焦点归还 / 背景 inert
+           全部由 /static/dialog.js 提供，页面侧只负责开与关 -->
+      <div aria-labelledby="menu-title" aria-modal="true" id="menu-dropdown" role="dialog">
+        <h2 class="visually-hidden" id="menu-title">令牌注册管理菜单</h2>
+        <a class="menu-item" href="{{ password_prefix }}/admin">
+          <svg aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/>
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
           </svg>
           返回管理后台
-        </div>
-        <div class="menu-item" onclick="window.location.href='{{ password_prefix }}/'">
-          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        </a>
+        <a class="menu-item" href="{{ password_prefix }}/">
+          <svg aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/>
           </svg>
           返回主页
-        </div>
+        </a>
       </div>
     </div>
   </header>
 
+  <!-- 弹层蒙层：z-index(30) 低于 header 的 z-40，菜单才能浮在其上 -->
+  <div id="menu-scrim"></div>
+
   <!-- 主内容 -->
-  <div class="flex-1 overflow-auto p-4">
+  <main class="flex-1 overflow-auto p-4" id="main-content" tabindex="-1">
     <div class="max-w-7xl mx-auto">
       <!-- 操作按钮 -->
       <div class="bg-white rounded-lg shadow-md p-4 mb-4">
         <div class="flex gap-2 flex-wrap">
-          <button onclick="showGenerateTokenForm()" class="btn-pri">
+          <button type="button" onclick="showGenerateTokenForm()" class="btn-pri">
             生成注册令牌
           </button>
-          <button onclick="loadTokens()" class="px-6 py-2 border-2 border-blue-600 bg-white hover:bg-blue-50 active:bg-blue-100 text-blue-700 rounded-lg shadow-sm transition-all duration-200">
+          <button type="button" onclick="loadTokens()" class="px-6 py-2 border-2 border-blue-600 bg-white hover:bg-blue-50 active:bg-blue-100 text-blue-700 rounded-lg shadow-sm transition-all duration-200">
             刷新列表
           </button>
-          <button onclick="copyValidTokenLinks()" class="px-6 py-2 border-2 border-blue-600 bg-white hover:bg-blue-50 active:bg-blue-100 text-blue-700 rounded-lg shadow-sm transition-all duration-200">
+          <button type="button" onclick="copyValidTokenLinks()" class="px-6 py-2 border-2 border-blue-600 bg-white hover:bg-blue-50 active:bg-blue-100 text-blue-700 rounded-lg shadow-sm transition-all duration-200">
             复制有效令牌链接
           </button>
-          <button id="select-all-btn" onclick="selectAllTokens()" class="px-6 py-2 border-2 border-blue-600 bg-white hover:bg-blue-50 active:bg-blue-100 text-blue-700 rounded-lg shadow-sm transition-all duration-200 hidden">
+          <button type="button" id="select-all-btn" onclick="selectAllTokens()" class="px-6 py-2 border-2 border-blue-600 bg-white hover:bg-blue-50 active:bg-blue-100 text-blue-700 rounded-lg shadow-sm transition-all duration-200 hidden">
             全选
           </button>
           <div id="batch-actions" class="hidden flex gap-2">
-            <button onclick="copySelectedLinks()" class="px-6 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg transition-colors">
+            <button type="button" onclick="copySelectedLinks()" class="px-6 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg transition-colors">
               复制选中链接 (<span id="selected-count">0</span>)
             </button>
-            <button onclick="deleteSelectedTokens()" class="px-6 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg transition-colors">
+            <button type="button" onclick="deleteSelectedTokens()" class="px-6 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg transition-colors">
               删除选中
             </button>
-            <button onclick="clearSelection()" class="px-6 py-2 bg-gray-400 hover:bg-gray-500 text-white rounded-lg transition-colors">
+            <button type="button" onclick="clearSelection()" class="px-6 py-2 bg-gray-400 hover:bg-gray-500 text-white rounded-lg transition-colors">
               取消选择
             </button>
           </div>
@@ -76,11 +95,11 @@
       <div class="bg-white rounded-lg shadow-md p-4 mb-4">
         <div class="flex flex-wrap gap-4 items-end">
           <div class="flex-1 min-w-[200px]">
-            <label class="block text-sm font-medium text-gray-700 mb-1">搜索</label>
+            <label for="search-input" class="block text-sm font-medium text-gray-700 mb-1">搜索</label>
             <input type="text" id="search-input" placeholder="搜索令牌或备注..." class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-400">
           </div>
           <div class="flex-1 min-w-[200px]">
-            <label class="block text-sm font-medium text-gray-700 mb-1">状态筛选</label>
+            <label for="status-filter" class="block text-sm font-medium text-gray-700 mb-1">状态筛选</label>
             <select id="status-filter" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-400">
               <option value="">所有令牌</option>
               <option value="unused">未使用</option>
@@ -89,7 +108,7 @@
               <option value="expired">已过期</option>
             </select>
           </div>
-          <button onclick="applyFilters()" class="px-6 py-2 border-2 border-blue-600 bg-white hover:bg-blue-50 active:bg-blue-100 text-blue-700 rounded-lg shadow-sm transition-all duration-200">
+          <button type="button" onclick="applyFilters()" class="px-6 py-2 border-2 border-blue-600 bg-white hover:bg-blue-50 active:bg-blue-100 text-blue-700 rounded-lg shadow-sm transition-all duration-200">
             应用筛选
           </button>
         </div>
@@ -120,7 +139,7 @@
         <!-- 分页控件 -->
         <div class="px-4 py-3 border-t border-gray-200 flex items-center justify-between">
           <div class="flex items-center gap-2">
-            <span class="text-sm text-gray-700">每页显示:</span>
+            <label for="page-size" class="text-sm text-gray-700">每页显示:</label>
             <select id="page-size" class="border border-gray-300 rounded px-2 py-1 text-sm" onchange="changePageSize()">
               <option value="20">20</option>
               <option value="50">50</option>
@@ -133,41 +152,41 @@
           </div>
           <div class="flex items-center gap-2">
             <span class="text-sm text-gray-700" id="page-info">第 1 页 / 共 1 页</span>
-            <button onclick="changePage(-1)" id="prev-page" class="px-3 py-1 border border-gray-300 rounded hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed">上一页</button>
-            <button onclick="changePage(1)" id="next-page" class="px-3 py-1 border border-gray-300 rounded hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed">下一页</button>
+            <button type="button" onclick="changePage(-1)" id="prev-page" class="px-3 py-1 border border-gray-300 rounded hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed">上一页</button>
+            <button type="button" onclick="changePage(1)" id="next-page" class="px-3 py-1 border border-gray-300 rounded hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed">下一页</button>
           </div>
         </div>
       </div>
     </div>
-  </div>
+  </main>
 
   <!-- 生成令牌表单弹窗 -->
-  <div id="generate-token-modal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50" onclick="if(event.target === this) hideGenerateTokenForm()">
+  <div id="generate-token-modal" role="dialog" aria-modal="true" aria-labelledby="generate-token-modal-title" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50" onclick="if(event.target === this) hideGenerateTokenForm()">
     <div class="bg-white rounded-xl p-6 max-w-md w-full mx-4 shadow-2xl">
-      <h3 class="text-xl font-bold text-gray-800 mb-4">生成注册令牌</h3>
+      <h3 id="generate-token-modal-title" class="text-xl font-bold text-gray-800 mb-4">生成注册令牌</h3>
       <div class="space-y-4">
         <div>
-          <label class="block text-sm font-medium text-gray-700 mb-1">生成数量</label>
+          <label for="token-batch-count" class="block text-sm font-medium text-gray-700 mb-1">生成数量</label>
           <input type="number" id="token-batch-count" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent" value="1" min="1" max="100">
           <p class="text-xs text-gray-500 mt-1">批量生成数量(1-100)</p>
         </div>
         <div>
-          <label class="block text-sm font-medium text-gray-700 mb-1">最大使用次数</label>
+          <label for="token-max-uses" class="block text-sm font-medium text-gray-700 mb-1">最大使用次数</label>
           <input type="number" id="token-max-uses" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent" value="1" min="1">
         </div>
         <div>
-          <label class="block text-sm font-medium text-gray-700 mb-1">有效期(天,留空为永久)</label>
+          <label for="token-expires-days" class="block text-sm font-medium text-gray-700 mb-1">有效期(天,留空为永久)</label>
           <input type="number" id="token-expires-days" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent" placeholder="留空为永久">
         </div>
         <div>
-          <label class="block text-sm font-medium text-gray-700 mb-1">备注(可选)</label>
+          <label for="token-description" class="block text-sm font-medium text-gray-700 mb-1">备注(可选)</label>
           <input type="text" id="token-description" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent" placeholder="如:测试用令牌">
         </div>
         <div class="flex gap-2 pt-2">
-          <button onclick="generateToken()" class="flex-1 bg-blue-500 hover:bg-blue-600 text-white px-4 py-2 rounded-lg font-medium transition-colors">
+          <button type="button" onclick="generateToken()" class="flex-1 bg-blue-500 hover:bg-blue-600 text-white px-4 py-2 rounded-lg font-medium transition-colors">
             生成
           </button>
-          <button onclick="hideGenerateTokenForm()" class="flex-1 bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-lg font-medium transition-colors">
+          <button type="button" onclick="hideGenerateTokenForm()" class="flex-1 bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-lg font-medium transition-colors">
             取消
           </button>
         </div>
@@ -337,13 +356,16 @@
 
     // 创建令牌行HTML
     function createTokenRowHtml(token) {
-      const createdAt = formatDateTime(token.created_at);
-      const expiresAt = token.expires_at ? formatDateTime(token.expires_at) : '永久有效';
+      const createdAt = escapeHtml(formatDateTime(token.created_at));
+      const expiresAt = token.expires_at ? escapeHtml(formatDateTime(token.expires_at)) : '永久有效';
       const isExpired = token.expires_at && new Date(token.expires_at) < new Date();
       const isExhausted = token.used_count >= token.max_uses;
       const isChecked = selectedTokens.has(token.token);
       const registerUrl = `${baseUrl}${passwordPrefix}/register?token=${token.token}`;
       const detailLabel = tokenDetailState.get(token.token) ? '收起详情' : '展开详情';
+      // 令牌串/注册链接均来源不可信（链接由 request.base_url 拼接，可被 Host 头影响）→ 逐字段转义
+      const safeToken = escapeHtml(token.token);
+      const safeRegisterUrl = escapeHtml(registerUrl);
 
       let statusBadge = '';
       if (isExhausted) {
@@ -358,21 +380,22 @@
         statusBadge = '<span class="px-2 py-1 inline-flex text-xs leading-5 font-semibold rounded-full bg-green-100 text-green-800">未使用</span>';
       }
 
+      // 以下模板只包含已 escapeHtml() 的纯文本插值，不含任何原始 HTML
       return `
         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-          <input type="checkbox" class="token-checkbox" ${isChecked ? 'checked' : ''} onchange="toggleTokenSelection('${token.token}', this)" onclick="event.stopPropagation()">
+          <input type="checkbox" class="token-checkbox" data-action="select" data-token="${safeToken}" aria-label="选择注册令牌 ${safeToken}" ${isChecked ? 'checked' : ''}>
         </td>
-        <td class="px-6 py-4 whitespace-nowrap cell-code" title="${token.token}">${token.token}</td>
-        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-600">${token.used_count}/${token.max_uses}</td>
+        <td class="px-6 py-4 whitespace-nowrap cell-code" title="${safeToken}">${safeToken}</td>
+        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-600">${escapeHtml(token.used_count)}/${escapeHtml(token.max_uses)}</td>
         <td class="px-6 py-4 whitespace-nowrap">${statusBadge}</td>
         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-600">${expiresAt}</td>
         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-600">${createdAt}</td>
         <td class="px-6 py-4 whitespace-nowrap ops">
-          <button type="button" class="text-sm hover:underline" onclick="event.stopPropagation(); toggleTokenDetails('${token.token}')">${detailLabel}</button>
-          <button type="button" class="text-sm hover:underline" onclick="event.stopPropagation(); copyLink('${registerUrl}')">复制链接</button>
+          <button type="button" class="text-sm hover:underline" data-action="toggle" data-token="${safeToken}">${detailLabel}</button>
+          <button type="button" class="text-sm hover:underline" data-action="copy" data-copy-url="${safeRegisterUrl}">复制链接</button>
           ${token.is_active
-            ? `<button type="button" class="text-sm is-danger hover:underline" onclick="event.stopPropagation(); toggleToken('${token.token}', false)">禁用</button>`
-            : `<button type="button" class="text-sm hover:underline" onclick="event.stopPropagation(); toggleToken('${token.token}', true)">启用</button>`
+            ? `<button type="button" class="text-sm is-danger hover:underline" data-action="status" data-activate="0" data-token="${safeToken}">禁用</button>`
+            : `<button type="button" class="text-sm hover:underline" data-action="status" data-activate="1" data-token="${safeToken}">启用</button>`
           }
         </td>
       `;
@@ -393,28 +416,31 @@
 
       // 获取使用记录
       const records = historyData[token.token] || [];
-      console.log(`令牌 ${token.token.substring(0, 10)}... 的使用记录:`, records);
+      // 使用记录里的用户名、备注（管理员自填）、注册链接（由 Host 头拼接）都是不可信文本 → 逐字段转义
       const recordsHtml = records.map(record => `
         <div class="text-xs text-gray-600 bg-blue-50 p-2 rounded mt-1">
-          用户: <span class="font-semibold">${record.username || '未知'}</span>
-          (UUID: <code class="text-xs">${(record.user_uuid || 'N/A').substring(0, 8)}...</code>)
-          | 注册时间: ${formatDateTime(record.registered_at)}
+          用户: <span class="font-semibold">${escapeHtml(record.username || '未知')}</span>
+          (UUID: <code class="text-xs">${escapeHtml((record.user_uuid || 'N/A').substring(0, 8))}...</code>)
+          | 注册时间: ${escapeHtml(formatDateTime(record.registered_at))}
         </div>
       `).join('');
+
+      const safeToken = escapeHtml(token.token);
+      const safeRegisterUrl = escapeHtml(registerUrl);
 
       detailCell.innerHTML = `
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
             <p class="text-xs text-gray-500 uppercase tracking-wider">令牌</p>
-            <p class="font-mono text-sm text-gray-800 break-all">${token.token}</p>
+            <p class="font-mono text-sm text-gray-800 break-all">${safeToken}</p>
           </div>
           <div>
             <p class="text-xs text-gray-500 uppercase tracking-wider">使用次数</p>
-            <p class="text-sm text-gray-800">${token.used_count} / ${token.max_uses}</p>
+            <p class="text-sm text-gray-800">${escapeHtml(token.used_count)} / ${escapeHtml(token.max_uses)}</p>
           </div>
           <div>
             <p class="text-xs text-gray-500 uppercase tracking-wider">过期时间</p>
-            <p class="text-sm text-gray-800">${token.expires_at ? formatDateTime(token.expires_at) : '永久有效'}</p>
+            <p class="text-sm text-gray-800">${token.expires_at ? escapeHtml(formatDateTime(token.expires_at)) : '永久有效'}</p>
           </div>
           <div>
             <p class="text-xs text-gray-500 uppercase tracking-wider">状态</p>
@@ -422,16 +448,16 @@
           </div>
           <div>
             <p class="text-xs text-gray-500 uppercase tracking-wider">创建时间</p>
-            <p class="text-sm text-gray-800">${formatDateTime(token.created_at)}</p>
+            <p class="text-sm text-gray-800">${escapeHtml(formatDateTime(token.created_at))}</p>
           </div>
           <div class="md:col-span-3">
             <p class="text-xs text-gray-500 uppercase tracking-wider">注册链接</p>
-            <p class="text-sm text-gray-800 break-all">${registerUrl}</p>
+            <p class="text-sm text-gray-800 break-all">${safeRegisterUrl}</p>
           </div>
           ${token.description ? `
           <div class="md:col-span-3">
             <p class="text-xs text-gray-500 uppercase tracking-wider">备注</p>
-            <p class="text-sm text-gray-800">${token.description}</p>
+            <p class="text-sm text-gray-800">${escapeHtml(token.description)}</p>
           </div>
           ` : ''}
         </div>
@@ -452,14 +478,25 @@
       const newState = !currentState;
       tokenDetailState.set(tokenId, newState);
 
-      const detailRow = document.querySelector(`tr[data-detail-for="${tokenId}"]`);
+      // S-03：dataset 精确比对，避免把 token 拼进 CSS 选择器
+      let detailRow = null;
+      document.querySelectorAll('tr[data-detail-for]').forEach((row) => {
+        if (row.dataset.detailFor === tokenId) {
+          detailRow = row;
+        }
+      });
       if (detailRow) {
         detailRow.classList.toggle('hidden', !newState);
       }
 
-      const summaryRow = document.querySelector(`tr[data-token-id="${tokenId}"]`);
+      let summaryRow = null;
+      document.querySelectorAll('tr[data-token-id]').forEach((row) => {
+        if (row.dataset.tokenId === tokenId) {
+          summaryRow = row;
+        }
+      });
       if (summaryRow) {
-        const toggleButton = summaryRow.querySelector('button[onclick*="toggleTokenDetails"]');
+        const toggleButton = summaryRow.querySelector('button[data-action="toggle"]');
         if (toggleButton) {
           toggleButton.textContent = newState ? '收起详情' : '展开详情';
         }
@@ -467,13 +504,26 @@
     }
 
     // 显示生成令牌表单
+    var tokenDialog = null;
     function showGenerateTokenForm() {
-      document.getElementById('generate-token-modal').classList.remove('hidden');
+      var el = document.getElementById('generate-token-modal');
+      if (!tokenDialog) {
+        tokenDialog = initDialog(el, {
+          inert: true,
+          /* 关闭（Esc / 蒙层 / 取消 / 成功后）把 hidden 类补回去：
+             dialog.js 只管 show 类，这里用 Tailwind hidden 控制显隐，两者必须同步 */
+          onClose: function () { el.classList.add('hidden'); }
+        });
+      }
+      el.classList.remove('hidden');
+      tokenDialog.open();
     }
 
-    // 隐藏生成令牌表单
+    // [dialog] Esc / 焦点陷阱 / 背景 inert / 焦点归还由 /static/dialog.js 提供
     function hideGenerateTokenForm() {
-      document.getElementById('generate-token-modal').classList.add('hidden');
+      var el = document.getElementById('generate-token-modal');
+      if (tokenDialog) { tokenDialog.close(); }
+      el.classList.add('hidden');
     }
 
     // 生成令牌
@@ -484,7 +534,7 @@
       const batchCount = parseInt(document.getElementById('token-batch-count').value) || 1;
 
       if (batchCount < 1 || batchCount > 100) {
-        alert("批量生成数量必须在1-100之间");
+        showToast("批量生成数量必须在1-100之间", 'error');
         return;
       }
 
@@ -505,41 +555,50 @@
         if (data.status === "success") {
           if (batchCount === 1) {
             const registerUrl = data.registration_url || (data.registration_urls && data.registration_urls[0]);
-            alert(`令牌生成成功!\n\n注册链接: ${registerUrl}\n\n使用次数: ${data.max_uses}`);
+            showToast(`令牌生成成功!\n\n注册链接: ${registerUrl}\n\n使用次数: ${data.max_uses}`, 'success');
           } else {
             const linksList = data.registration_urls.join('\n');
             const modal = document.createElement('div');
             modal.className = 'fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50';
+            // 注册链接由 request.base_url 拼接（受 Host 头影响）→ 展示前转义；
+            // 复制按钮改用 data 属性 + addEventListener，避免把不可信字符串拼进内联 onclick 的 JS 字符串字面量
+            const safeLinksList = escapeHtml(linksList);
             modal.innerHTML = `
               <div class="bg-white rounded-xl p-6 max-w-2xl w-full mx-4 shadow-2xl max-h-[80vh] flex flex-col">
                 <h3 class="text-xl font-bold text-gray-800 mb-4">批量生成成功</h3>
                 <div class="mb-4 text-sm text-gray-600">
-                  <p>共生成 <span class="font-bold text-blue-600">${data.total}</span> 个注册令牌</p>
-                  <p>使用次数: ${data.max_uses}</p>
+                  <p>共生成 <span class="font-bold text-blue-600">${escapeHtml(data.total)}</span> 个注册令牌</p>
+                  <p>使用次数: ${escapeHtml(data.max_uses)}</p>
                 </div>
                 <div class="flex-1 overflow-y-auto mb-4 bg-gray-50 rounded-lg p-4 border border-gray-200">
-                  <pre class="text-sm whitespace-pre-wrap font-mono">${linksList}</pre>
+                  <pre class="text-sm whitespace-pre-wrap font-mono">${safeLinksList}</pre>
                 </div>
                 <div class="flex gap-2">
-                  <button onclick="copyToClipboard('${linksList.replace(/\n/g, '\\n')}', this.parentElement.parentElement.parentElement)" class="flex-1 bg-blue-500 hover:bg-blue-600 text-white px-4 py-2 rounded-lg font-medium transition-colors">
+                  <button id="batch-copy-all" type="button" class="flex-1 bg-blue-500 hover:bg-blue-600 text-white px-4 py-2 rounded-lg font-medium transition-colors">
                     复制全部
                   </button>
-                  <button onclick="this.parentElement.parentElement.parentElement.remove()" class="flex-1 bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-lg font-medium transition-colors">
+                  <button type="button" onclick="this.parentElement.parentElement.parentElement.remove()" class="flex-1 bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-lg font-medium transition-colors">
                     关闭
                   </button>
                 </div>
               </div>
             `;
             document.body.appendChild(modal);
+            const copyAllBtn = modal.querySelector('#batch-copy-all');
+            if (copyAllBtn) {
+              copyAllBtn.addEventListener('click', function () {
+                copyToClipboard(linksList, this.parentElement.parentElement.parentElement);
+              });
+            }
           }
           hideGenerateTokenForm();
           loadTokens();
         } else {
-          alert("生成失败: " + (data.message || "未知错误"));
+          showToast("生成失败: " + (data.message || "未知错误"), 'error');
         }
       } catch (err) {
         console.error("生成令牌失败:", err);
-        alert("生成失败,请重试");
+        showToast("生成失败,请重试", 'error');
       }
     }
 
@@ -547,12 +606,12 @@
     function copyToClipboard(text, modalElement) {
       const actualText = text.replace(/\\n/g, '\n');
       navigator.clipboard.writeText(actualText).then(() => {
-        alert("已复制到剪贴板!");
+        showToast("已复制到剪贴板!", 'success');
         if (modalElement) {
           modalElement.remove();
         }
       }).catch(() => {
-        alert("复制失败,请手动复制");
+        showToast("复制失败,请手动复制", 'error');
       });
     }
 
@@ -566,14 +625,14 @@
         const data = await response.json();
 
         if (data.status === "success") {
-          alert(data.message);
+          showToast(data.message, 'success');
           loadTokens();
         } else {
-          alert("操作失败");
+          showToast("操作失败", 'error');
         }
       } catch (err) {
         console.error("切换令牌状态失败:", err);
-        alert("操作失败,请重试");
+        showToast("操作失败,请重试", 'error');
       }
     }
 
@@ -591,21 +650,21 @@
         const data = await response.json();
 
         if (data.status === "success") {
-          alert(data.message);
+          showToast(data.message, 'success');
           loadTokens();
         } else {
-          alert("删除失败");
+          showToast("删除失败", 'error');
         }
       } catch (err) {
         console.error("删除令牌失败:", err);
-        alert("删除失败,请重试");
+        showToast("删除失败,请重试", 'error');
       }
     }
 
     // 复制链接
     function copyLink(url) {
       navigator.clipboard.writeText(url).then(() => {
-        alert("已复制注册链接: " + url);
+        showToast("已复制注册链接: " + url, 'success');
       });
     }
 
@@ -664,7 +723,7 @@
     // 复制选中的注册链接
     function copySelectedLinks() {
       if (selectedTokens.size === 0) {
-        alert('请先选择要复制的令牌');
+        showToast('请先选择要复制的令牌', 'error');
         return;
       }
 
@@ -673,16 +732,16 @@
       ).join('\n');
 
       navigator.clipboard.writeText(links).then(() => {
-        alert(`已复制 ${selectedTokens.size} 个注册链接到剪贴板\n\n每行一条，可直接粘贴`);
+        showToast(`已复制 ${selectedTokens.size} 个注册链接到剪贴板\n\n每行一条，可直接粘贴`, 'success');
       }).catch(() => {
-        alert('复制失败，请手动复制');
+        showToast('复制失败，请手动复制', 'error');
       });
     }
 
     // 删除选中的令牌
     async function deleteSelectedTokens() {
       if (selectedTokens.size === 0) {
-        alert('请先选择要删除的令牌');
+        showToast('请先选择要删除的令牌', 'error');
         return;
       }
 
@@ -711,7 +770,7 @@
         }
       }
 
-      alert(`删除完成！\n成功: ${successCount}\n失败: ${failCount}`);
+      showToast(`删除完成！\n成功: ${successCount}\n失败: ${failCount}`, failCount === 0 ? 'success' : 'error');
       clearSelection();
       loadTokens();
     }
@@ -729,7 +788,7 @@
       });
 
       if (validTokens.length === 0) {
-        alert('没有有效的令牌');
+        showToast('没有有效的令牌', 'error');
         return;
       }
 
@@ -739,7 +798,7 @@
       ).join('\n');
 
       navigator.clipboard.writeText(linksList).then(() => {
-        alert(`已复制 ${validTokens.length} 个有效令牌链接到剪贴板\n\n每行一条，可直接粘贴`);
+        showToast(`已复制 ${validTokens.length} 个有效令牌链接到剪贴板\n\n每行一条，可直接粘贴`, 'success');
       }).catch(() => {
         // 降级复制方案
         const textarea = document.createElement('textarea');
@@ -761,12 +820,12 @@
         try {
           const successful = document.execCommand('copy');
           if (successful) {
-            alert(`已复制 ${validTokens.length} 个有效令牌链接到剪贴板\n\n每行一条，可直接粘贴`);
+            showToast(`已复制 ${validTokens.length} 个有效令牌链接到剪贴板\n\n每行一条，可直接粘贴`, 'success');
           } else {
-            alert('复制失败，请手动复制');
+            showToast('复制失败，请手动复制', 'error');
           }
         } catch (err) {
-          alert('复制失败，请手动复制');
+          showToast('复制失败，请手动复制', 'error');
         }
 
         document.body.removeChild(textarea);
@@ -794,16 +853,70 @@
         hasLoadedData = true;
 
         // 加载后启动自动刷新
-        autoRefreshInterval = setInterval(() => {
-          loadTokens();
-        }, 60000);
+        startAutoRefresh();
       }
     }
+
+    // 启动自动刷新（幂等：已有句柄时不会重复创建）
+    function startAutoRefresh() {
+      if (autoRefreshInterval !== null) {
+        return;
+      }
+      autoRefreshInterval = setInterval(() => {
+        loadTokens();
+      }, 60000);
+    }
+
+    // 停止自动刷新并释放句柄
+    function stopAutoRefresh() {
+      if (autoRefreshInterval !== null) {
+        clearInterval(autoRefreshInterval);
+        autoRefreshInterval = null;
+      }
+    }
+
+    // 标签页转入后台时暂停轮询，回到前台恢复；页面卸载时彻底清理
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        stopAutoRefresh();
+      } else if (hasLoadedData) {
+        startAutoRefresh();
+      }
+    });
+    window.addEventListener('pagehide', stopAutoRefresh);
 
     // 页面加载时初始化
     window.addEventListener('load', () => {
       // 进入页面即加载，不再需要手动点按钮
       loadDataManually();
+
+      // S-03：令牌表格交互统一事件委托
+      const tokensTbody = document.getElementById('tokens-table');
+      tokensTbody.addEventListener('change', (event) => {
+        const checkbox = event.target.closest('input[data-action="select"]');
+        if (!checkbox || !tokensTbody.contains(checkbox)) {
+          return;
+        }
+        toggleTokenSelection(checkbox.dataset.token, checkbox);
+      });
+      tokensTbody.addEventListener('click', (event) => {
+        const button = event.target.closest('button[data-action]');
+        if (!button || !tokensTbody.contains(button)) {
+          return;
+        }
+        event.stopPropagation();
+        const token = button.dataset.token;
+        const action = button.dataset.action;
+        if (action === 'copy') {
+          copyLink(button.dataset.copyUrl || '');
+        } else if (!token) {
+          return;
+        } else if (action === 'toggle') {
+          toggleTokenDetails(token);
+        } else if (action === 'status') {
+          toggleToken(token, button.dataset.activate === '1');
+        }
+      });
 
       // 搜索框输入时使用防抖
       const searchInput = document.getElementById('search-input');
@@ -825,23 +938,19 @@
       });
     });
 
-    // 菜单控制
+    // 菜单控制：开 / 关交给 dialog.js（它负责焦点陷阱、Esc、蒙层点击、焦点归还、背景 inert）
     const menuBtn = document.getElementById('menu-btn');
     const menuDropdown = document.getElementById('menu-dropdown');
+    const menuScrim = document.getElementById('menu-scrim');
+    const menuDialog = window.initDialog(menuDropdown, { opener: menuBtn, scrim: menuScrim, inert: true });
 
     menuBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      menuDropdown.classList.toggle('show');
-    });
-
-    // 点击页面其他地方关闭菜单
-    document.addEventListener('click', () => {
-      menuDropdown.classList.remove('show');
-    });
-
-    // 阻止菜单内点击事件冒泡
-    menuDropdown.addEventListener('click', (e) => {
-      e.stopPropagation();
+      if (menuDialog.isOpen()) {
+        menuDialog.close();
+      } else {
+        menuDialog.open();
+      }
     });
   </script>
 </body>

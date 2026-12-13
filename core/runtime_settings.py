@@ -1,6 +1,6 @@
 import logging
 import os
-from typing import Any, Dict, Optional
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +55,7 @@ class RuntimeConfig:
             return max(minimum, min(maximum, value))
         return value
 
-    def get_all(self) -> Dict[str, Any]:
+    def get_all(self) -> dict[str, Any]:
         return {
             "concurrency": self.concurrency,
             "max_retries": self.max_retries,
@@ -72,14 +72,14 @@ class RuntimeConfig:
             "image_compression_ratio": self.image_compression_ratio,
         }
 
-    def update(self, config: Dict[str, Any]):
+    def update(self, config: dict[str, Any]):
         """Validate and apply runtime settings atomically.
 
         A malformed admin request must not partially mutate the live worker
         configuration. Unknown keys are ignored for backwards compatibility.
         """
         if not isinstance(config, dict):
-            raise ValueError("config must be an object")
+            raise TypeError("config must be an object")
 
         integer_fields = {
             "concurrency": 1,
@@ -95,13 +95,13 @@ class RuntimeConfig:
             "api_request_timeout": 1,
             "frontend_poll_timeout": 1,
         }
-        parsed: Dict[str, Any] = {}
+        parsed: dict[str, Any] = {}
         for field, minimum in integer_fields.items():
             if field not in config:
                 continue
             raw_value = config[field]
             if isinstance(raw_value, bool):
-                raise ValueError(f"{field} must be an integer")
+                raise TypeError(f"{field} must be an integer")
             if isinstance(raw_value, float) and not raw_value.is_integer():
                 raise ValueError(f"{field} must be an integer")
             try:
@@ -154,14 +154,14 @@ class ApiRuntimeConfig:
             "api_key": (api_key or "").strip(),
             "model": (model or "").strip(),
         }
-        self.runtime_config: Dict[str, str] = {}
+        self.runtime_config: dict[str, str] = {}
         logger.info(
             "API config initialized from ENV: base_url=%s, model=%s",
             self.env_config.get("api_base_url"),
             self.env_config.get("model"),
         )
 
-    def _normalize(self, value: Any) -> Optional[str]:
+    def _normalize(self, value: Any) -> str | None:
         if value is None:
             return None
         if isinstance(value, str):
@@ -177,8 +177,8 @@ class ApiRuntimeConfig:
     def has_runtime_override(self, key: str) -> bool:
         return key in self.runtime_config
 
-    def update_runtime(self, config: Dict[str, Any]):
-        updates: Dict[str, str] = {}
+    def update_runtime(self, config: dict[str, Any]):
+        updates: dict[str, str] = {}
         for key in ("api_base_url", "api_key", "model"):
             if key in config:
                 normalized = self._normalize(config.get(key))
@@ -200,21 +200,21 @@ class ApiRuntimeConfig:
         self.runtime_config = {}
         logger.info("Runtime API config reset to ENV defaults")
 
-    def get_effective_config(self, include_sensitive: bool = True) -> Dict[str, str]:
+    def get_effective_config(self, include_sensitive: bool = True) -> dict[str, str]:
         config = self.env_config.copy()
         config.update(self.runtime_config)
         if not include_sensitive:
             config.pop("api_key", None)
         return config
 
-    def get_sources(self) -> Dict[str, str]:
+    def get_sources(self) -> dict[str, str]:
         return {
             key: ("runtime" if key in self.runtime_config else "env")
             for key in ("api_base_url", "api_key", "model")
         }
 
 
-def _parse_bool(value: Any) -> Optional[bool]:
+def _parse_bool(value: Any) -> bool | None:
     if value is None:
         return None
     if isinstance(value, bool):
@@ -230,7 +230,7 @@ def _parse_bool(value: Any) -> Optional[bool]:
 class TurnstileRuntimeConfig:
     """Turnstile settings with ENV defaults and runtime overrides."""
 
-    def __init__(self, site_key: str, secret_key: str, env_enabled_raw: Optional[str] = None):
+    def __init__(self, site_key: str, secret_key: str, env_enabled_raw: str | None = None):
         if env_enabled_raw is None:
             env_enabled_raw = os.getenv("TURNSTILE_ENABLED")
 
@@ -241,7 +241,7 @@ class TurnstileRuntimeConfig:
             "site_key": (site_key or "").strip(),
             "secret_key": (secret_key or "").strip(),
         }
-        self.runtime_config: Dict[str, Any] = {}
+        self.runtime_config: dict[str, Any] = {}
 
         logger.info(
             "Turnstile config initialized: enabled=%s, site_key_set=%s, secret_set=%s",
@@ -250,8 +250,8 @@ class TurnstileRuntimeConfig:
             bool(self.env_config["secret_key"]),
         )
 
-    def update_runtime(self, config: Dict[str, Any]):
-        updates: Dict[str, Any] = {}
+    def update_runtime(self, config: dict[str, Any]):
+        updates: dict[str, Any] = {}
 
         if "enabled" in config:
             parsed = _parse_bool(config.get("enabled"))
@@ -297,15 +297,15 @@ class TurnstileRuntimeConfig:
 
         return bool(self.env_config.get("enabled", False)), "default"
 
-    def get_effective_config(self, include_sensitive: bool = True) -> Dict[str, Any]:
+    def get_effective_config(self, include_sensitive: bool = True) -> dict[str, Any]:
         config = self.env_config.copy()
         config.update(self.runtime_config)
         if not include_sensitive:
             config.pop("secret_key", None)
         return config
 
-    def get_sources(self) -> Dict[str, str]:
-        sources: Dict[str, str] = {}
+    def get_sources(self) -> dict[str, str]:
+        sources: dict[str, str] = {}
         for key in ("enabled", "site_key", "secret_key"):
             if key in self.runtime_config:
                 sources[key] = "runtime"

@@ -7,6 +7,10 @@ __pycache__/
 .coverage
 htmlcov/
 
+# 虚拟环境：仓内 .venv 约 258 MB，入库会夹带 wheel 缓存与本地解释器
+.venv/
+venv/
+
 # 运行期数据
 data/
 *.db

@@ -2,17 +2,32 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{{ title }}</title>
   <link rel="icon" href="{{ favicon_url }}" type="image/x-icon">
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="/static/vendor/tailwindcss-3.4.16.min.js"></script>
   <!-- 引入 KaTeX 样式 -->
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex/dist/katex.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css"
+        integrity="sha384-WwGtaC6ywCHxA5cstpj/3+xIZvTez8dq2IcBQaXRkenHZ7FVVq1ZROtURwfbtTlG"
+        crossorigin="anonymous">
   <!-- 引入 GitHub Markdown 样式 -->
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/github-markdown-css@5.5.1/github-markdown.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/github-markdown-css@5.5.1/github-markdown.min.css"
+        integrity="sha384-e9Z5Y4NP8q09WWmORPPBa0O1ZwQbbp3DDIFLatAwPCB7uxLR46YRAGw/QI/mxsBj"
+        crossorigin="anonymous">
+  <!-- 富文本消毒器：固定版本 + SRI。用于净化任务内容/公告等不可信 Markdown -->
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.5.1/dist/purify.min.js"
+          integrity="sha384-0wW2WsM7JTc/TTsxe+kNSzU+dvZH64ADzDeTAofsegjyZ0zHFqR13c2PNlRYidAV"
+          crossorigin="anonymous" defer></script>
+  <!-- 输出安全工具(escapeHtml / purifyHtml)：依赖上面的 DOMPurify，需同步加载以保证内联脚本可用 -->
+  <script src="/static/sanitize.js"></script>
+  <!-- 非阻塞轻提示（aria-live="polite"）：替代 alert 弹窗，必须早于内联脚本加载 -->
+  <script src="/static/toast.js"></script>
   <link rel="stylesheet" href="/static/console.css">
 </head>
 <body class="h-screen flex flex-col overflow-hidden">
+
+  <!-- 跳转链接（WCAG 2.4.1）：顶栏有 logo + 菜单按钮，键盘用户原本要逐次 Tab 才能到工作区 -->
+  <a class="skip-link" href="#main-content">跳到主内容</a>
 
   <!-- 顶栏 -->
   <header class="ws-top">
@@ -33,19 +48,23 @@
         <span id="total-pages-quota">-</span>
       </div>
 
-      <button id="menu-btn" class="ws-menu-btn" aria-label="菜单">
+      <button type="button" id="menu-btn" class="ws-menu-btn" aria-label="工作台菜单" aria-expanded="false" aria-controls="menu-dropdown">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/>
         </svg>
       </button>
 
-      <div id="menu-dropdown">
+      <!-- 菜单本体是 role=dialog：有焦点陷阱、Esc 可关、背景 inert，
+           打开时读屏会宣布「工作台菜单」，标题由 aria-labelledby 指过去。 -->
+      <div id="menu-dropdown" role="dialog" aria-modal="true" aria-labelledby="menu-title">
+        <h2 class="visually-hidden" id="menu-title">工作台菜单</h2>
+
         <div id="quota-menu-item" class="menu-row" style="display: none;">
           <span class="menu-k">剩余页数</span>
           <span class="menu-v"><span id="remaining-pages-mirror">-</span></span>
         </div>
 
-        <button id="redeem-menu-item" class="menu-item" style="display: none;">
+        <button type="button" id="redeem-menu-item" class="menu-item" style="display: none;">
           <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/>
           </svg>
@@ -60,7 +79,7 @@
           管理后台
         </button>
 
-        <button id="logout-menu-item" class="menu-item" style="display: none;">
+        <button type="button" id="logout-menu-item" class="menu-item" style="display: none;">
           <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/>
           </svg>
@@ -69,7 +88,7 @@
 
         <div class="menu-sep"></div>
 
-        <a href="https://github.com/Qianxia666/ocr" target="_blank" class="menu-item">
+        <a href="https://github.com/Qianxia666/ocr" target="_blank" rel="noopener noreferrer" class="menu-item">
           <svg fill="currentColor" viewBox="0 0 24 24">
             <path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/>
           </svg>
@@ -84,6 +103,9 @@
       </div>
     </div>
   </header>
+
+  <!-- 菜单蒙层：点空白关闭菜单（z-index 30，低于 .ws-top 的 40，与后台页一致） -->
+  <div id="menu-scrim"></div>
 
   <!-- 公告模态框 -->
   <div id="announcement-modal" class="ws-modal hidden">
@@ -100,13 +122,17 @@
       </div>
 
       <div class="ws-modal-foot">
-        <button id="announcement-agree-btn" onclick="agreeAnnouncement()" class="btn-solid">我已知晓</button>
+        <button type="button" id="announcement-agree-btn" onclick="agreeAnnouncement()" class="btn-solid">我已知晓</button>
       </div>
     </div>
   </div>
 
   <!-- 主体：左投递 + 右记录带 -->
-  <div class="ws-body">
+  <main class="ws-body" id="main-content" tabindex="-1">
+
+    <!-- 页面主标题（axe page-has-heading-one / WCAG 1.3.1）：视觉上顶栏面包屑已表达层级，
+         但辅助技术需要一个 h1 作为文档标题；下方 <h2> 分节才不会显得凭空出现。 -->
+    <h1 class="visually-hidden">识别工作台</h1>
 
     <aside class="intake">
       <div class="intake-head">
@@ -114,7 +140,8 @@
         <h2>上传文件</h2>
       </div>
 
-      <div id="upload-box" class="intake-drop">
+      <div id="upload-box" class="intake-drop" role="button" tabindex="0"
+           aria-label="点击或拖拽文件到此，或按回车键选择文件（图片 / PDF）">
         <div id="upload-prompt">
           <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.4" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path>
@@ -123,6 +150,8 @@
           <div class="drop-sub">图片 / PDF 均可</div>
         </div>
       </div>
+
+      <p id="upload-status" class="intake-note" role="status" aria-live="polite" aria-atomic="true" style="margin:8px 0 0"></p>
 
       <dl class="intake-spec">
         <div><dt>图片上限</dt><dd id="spec-img">50 MB</dd></div>
@@ -150,8 +179,10 @@
       </div>
     </section>
 
-  </div>
+  </main>
 
+  <!-- 菜单/对话框内核：焦点陷阱、Esc、蒙层、aria-expanded/aria-controls 同步 -->
+  <script src="/static/dialog.js"></script>
   <script>
     // 全局配置
     let frontendConfig = {
@@ -183,7 +214,13 @@
 
     const uploadBox = document.getElementById("upload-box");
     const uploadPrompt = document.getElementById("upload-prompt");
+    const uploadStatus = document.getElementById("upload-status");
     const cardContainer = document.querySelector(".card-container");
+
+    // 上传/处理状态的可见播报（role="status" + aria-live="polite"）
+    function setUploadStatus(message) {
+      if (uploadStatus) uploadStatus.textContent = message || "";
+    }
 
     let currentTaskId = null;
 
@@ -216,23 +253,41 @@
       return `${year}-${month}-${day} ${hour}:${minute}`;
     }
 
+    // ===== 安全工具 =====
+    // escapeHtml / purifyHtml 定义在 /static/sanitize.js（全站单一实现，见文件内注释）：
+    //   escapeHtml 用于纯文本字段；purifyHtml 用于 Markdown 渲染结果。
+    // 本文件所有不可信文本进入 innerHTML / 模板字符串前都必须过这两个函数之一。
+
     // Markdown渲染函数
     function renderMarkdown(content) {
       if (!content) return '<div class="text-center text-gray-500">暂无内容</div>';
 
-      const html = marked.parse(content);
+      // DOMPurify 不可用（CDN 被拦截 / SRI 校验失败）时直接降级为纯文本：
+      // 若继续往下走，rawHtml 已是转义后的文本，第 240 行会把它再转义一次，
+      // 页面上会出现 &amp;lt;div&amp;gt; 这类乱码，所以在这里提前返回。
+      if (typeof isPurifierReady === 'function' && !isPurifierReady()) {
+        return escapeHtml(content).replace(/\n/g, '<br>');
+      }
+
+      const rawHtml = (typeof marked !== 'undefined' && typeof marked.parse === 'function')
+        ? marked.parse(content)
+        : escapeHtml(content).replace(/\n/g, '<br>');
+
+      // 第一道净化：消毒 marked 输出，再交给 DOM 解析
       const tempDiv = document.createElement('div');
-      tempDiv.innerHTML = html;
+      tempDiv.innerHTML = purifyHtml(rawHtml);
 
-      // 使用KaTeX渲染公式
-      renderMathInElement(tempDiv, {
-        delimiters: [
-          { left: "$$", right: "$$", display: true },
-          { left: "$", right: "$", display: false }
-        ]
-      });
+      // 使用KaTeX渲染公式(KaTeX 也会向 DOM 注入节点，故渲染后再净化一次)
+      if (typeof renderMathInElement === 'function') {
+        renderMathInElement(tempDiv, {
+          delimiters: [
+            { left: "$$", right: "$$", display: true },
+            { left: "$", right: "$", display: false }
+          ]
+        });
+      }
 
-      return tempDiv.innerHTML;
+      return purifyHtml(tempDiv.innerHTML);
     }
 
     // 上传文件事件
@@ -266,16 +321,28 @@
       input.click();
     });
 
+    // 键盘等价操作：Enter / Space 触发文件选择（WCAG 2.1.1 键盘可达）
+    uploadBox.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " " || e.key === "Spacebar") {
+        e.preventDefault();
+        uploadBox.click();
+      }
+    });
+
     function handleFile(file) {
+      if (!file) return;
       const isPdf = file.type.includes("pdf") || file.name.toLowerCase().endsWith('.pdf');
       const maxSizeMB = isPdf
         ? (frontendConfig.max_pdf_size_mb || 50)
         : (frontendConfig.max_image_size_mb || 50);
       const fileSizeMB = file.size / (1024 * 1024);
       if (fileSizeMB > maxSizeMB) {
-        alert(`文件大小 (${fileSizeMB.toFixed(2)} MB) 超过限制 (${maxSizeMB} MB)`);
+        showToast(`文件大小 (${fileSizeMB.toFixed(2)} MB) 超过限制 (${maxSizeMB} MB)`, 'error');
+        setUploadStatus(`文件过大：${file.name}（${fileSizeMB.toFixed(2)} MB > ${maxSizeMB} MB）`);
         return;
       }
+
+      setUploadStatus(`正在上传 ${file.name}…`);
 
       const formData = new FormData();
       formData.append("file", file);
@@ -308,7 +375,8 @@
         })
         .catch((err) => {
           console.error("处理失败:", err);
-          alert(`文件处理失败: ${err.message}`);
+          showToast(`文件处理失败: ${err.message}`, 'error');
+          setUploadStatus(`处理失败：${err.message}`);
         });
     }
 
@@ -316,6 +384,7 @@
       // 处理新的异步任务响应格式
       if (data.status === "accepted" && data.task_id) {
         currentTaskId = data.task_id;
+        setUploadStatus("已加入识别队列，正在识别…");
 
         // 立即刷新一次,然后延迟再刷新一次确保新任务卡片显示
         loadTasks();
@@ -331,8 +400,10 @@
       // 处理旧的同步响应格式
       if (data.status === "success" || data.status === "partial_success") {
         loadTasks(); // 刷新任务列表
+        setUploadStatus("识别完成，结果已加入下方记录带");
       } else {
-        alert(data.message || "处理失败，请重试");
+        showToast(data.message || "处理失败，请重试", 'error');
+        setUploadStatus(`处理失败：${data.message || "请重试"}`);
       }
     }
 
@@ -349,7 +420,8 @@
 
       const poll = async () => {
         if (attempts >= maxAttempts) {
-          alert(`任务处理超时(${frontendConfig.frontend_poll_timeout}秒),请刷新页面查看结果`);
+          showToast(`任务处理超时(${frontendConfig.frontend_poll_timeout}秒),请刷新页面查看结果`, 'error');
+          setUploadStatus(`识别超时（${frontendConfig.frontend_poll_timeout} 秒），请刷新页面查看结果`);
           loadTasks(); // 最后刷新一次任务列表
           return;
         }
@@ -373,6 +445,9 @@
 
             if (taskStatus === 'completed' || taskStatus === 'failed') {
               // 任务完成，停止轮询
+              setUploadStatus(taskStatus === 'completed'
+                ? "识别完成，结果已加入下方记录带"
+                : "识别失败，请查看下方记录带中的错误信息");
               loadTasks(); // 最后刷新一次任务列表
               return;
             }
@@ -403,6 +478,10 @@
 
       const status = statusConfig[task.status] || statusConfig['pending'];
 
+      // 文件名来自用户上传，属于不可信文本，拼进模板前必须转义
+      const safeName = escapeHtml(task.file_name || '未命名文件');
+      const safeTaskId = escapeHtml(task.id);
+
       const card = document.createElement('div');
       card.className = 'card doc-card';
       card.dataset.taskId = task.id;
@@ -410,7 +489,7 @@
 
       card.innerHTML = `
         <div class="doc-head">
-          <h3 class="title" title="${task.file_name || '未命名文件'}">${task.file_name || '未命名文件'}</h3>
+          <h3 class="title" title="${safeName}">${safeName}</h3>
           <span class="status-badge ${status.class}">${status.text}</span>
         </div>
 
@@ -418,7 +497,7 @@
           <span class="date">${formatTaskTime(task.created_at)}</span>
         </div>
 
-        <div class="content doc-body" id="content-${task.id}">
+        <div class="content doc-body" id="content-${safeTaskId}">
           ${task.status === 'completed'
             ? '<div class="doc-wait"><span class="doc-wait-label">正在读取结果…</span></div>'
             : `<div class="doc-wait">
@@ -429,8 +508,8 @@
         </div>
 
         <div class="footer doc-foot">
-          <button class="copy-text-btn" onclick="copyPlainText('${task.id}')">复制文本</button>
-          <button class="copy-markdown-btn" onclick="copyMarkdown('${task.id}')">复制 Markdown</button>
+          <button type="button" class="copy-text-btn" data-task-id="${safeTaskId}" onclick="copyPlainText(this.dataset.taskId)">复制文本</button>
+          <button type="button" class="copy-markdown-btn" data-task-id="${safeTaskId}" onclick="copyMarkdown(this.dataset.taskId)">复制 Markdown</button>
         </div>
       `;
 
@@ -459,11 +538,11 @@
           const markdown = data.data.content || '';
           copyToClipboard(markdown, 'Markdown已复制');
         } else {
-          alert('获取Markdown内容失败');
+          showToast('获取Markdown内容失败', 'error');
         }
       } catch (err) {
         console.error('复制失败:', err);
-        alert('复制失败');
+        showToast('复制失败', 'error');
       }
     }
 
@@ -471,7 +550,7 @@
     function copyToClipboard(text, successMsg) {
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(text).then(() => {
-          alert(successMsg);
+          showToast(successMsg, 'success');
         }).catch(err => {
           console.error('复制失败:', err);
           fallbackCopy(text, successMsg);
@@ -494,13 +573,13 @@
       try {
         const successful = document.execCommand('copy');
         if (successful) {
-          alert(successMsg || "复制成功！");
+          showToast(successMsg || "复制成功！", 'success');
         } else {
-          alert("复制失败，请手动复制");
+          showToast("复制失败，请手动复制", 'error');
         }
       } catch (err) {
         console.error("复制失败:", err);
-        alert("复制失败，请手动复制");
+        showToast("复制失败，请手动复制", 'error');
       }
 
       document.body.removeChild(textarea);
@@ -617,7 +696,10 @@
           } else {
             // 找到前一个任务的卡片，插入到它后面
             const prevTask = sortedTasks[index - 1];
-            const prevCard = cardContainer.querySelector(`[data-task-id="${prevTask.id}"]`);
+            let prevCard = null;
+            cardContainer.querySelectorAll('[data-task-id]').forEach((card) => {
+              if (card.getAttribute('data-task-id') === prevTask.id) prevCard = card;
+            });
             if (prevCard && prevCard.nextSibling) {
               cardContainer.insertBefore(newCard, prevCard.nextSibling);
             } else if (prevCard) {
@@ -649,7 +731,7 @@
         if (data.status === "success" && data.data && data.data.status === 'completed') {
           const contentDiv = document.getElementById(`content-${taskId}`);
           if (contentDiv) {
-            contentDiv.innerHTML = renderMarkdown(data.data.content);
+            contentDiv.innerHTML = purifyHtml(renderMarkdown(data.data.content));
           }
         }
       } catch (err) {
@@ -657,23 +739,33 @@
       }
     }
 
-    // 菜单控制
+    // 菜单控制：焦点陷阱 / Esc / 蒙层点击 / 焦点归还全部交给 /static/dialog.js 的
+    // initDialog，与 admin_tasks.html 等后台页复用同一套实现（不另写第二份）。
     const menuBtn = document.getElementById("menu-btn");
     const menuDropdown = document.getElementById("menu-dropdown");
+    const menuScrim = document.getElementById("menu-scrim");
     const aboutMenu = document.getElementById("about-menu");
+    const menuDialog = window.initDialog(menuDropdown, { opener: menuBtn, scrim: menuScrim });
 
     // 切换菜单显示/隐藏
     menuBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      menuDropdown.classList.toggle("show");
+      if (menuDialog.isOpen()) {
+        menuDialog.close();
+      } else {
+        menuDialog.open();
+      }
     });
 
-    // 点击页面其他地方关闭菜单
+    // 点击页面其他地方关闭菜单；关闭必须走 menuDialog.close()，
+    // 这样 aria-expanded / 蒙层 / 焦点归还才会一起同步。
     document.addEventListener("click", () => {
-      menuDropdown.classList.remove("show");
+      if (menuDialog.isOpen()) {
+        menuDialog.close();
+      }
     });
 
-    // 防止菜单内点击关闭菜单
+    // 防止菜单内点击冒泡到 document 被上面的全局逻辑立刻关掉
     menuDropdown.addEventListener("click", (e) => {
       e.stopPropagation();
     });
@@ -681,8 +773,8 @@
     // 关于菜单点击事件
     aboutMenu.addEventListener("click", (e) => {
       e.preventDefault();
-      alert("OCR 识别工具\n\n支持图片和PDF文件的文字识别\n基于AI技术实现高精度识别");
-      menuDropdown.classList.remove("show");
+      showToast("OCR 识别工具\n\n支持图片和PDF文件的文字识别\n基于AI技术实现高精度识别", 'info');
+      menuDialog.close();
     });
 
     // 加载用户信息和配额
@@ -723,7 +815,7 @@
 
     // 兑换菜单项点击事件
     document.getElementById('redeem-menu-item').addEventListener('click', async () => {
-      menuDropdown.classList.remove("show");
+      menuDialog.close();
 
       const code = prompt("请输入兑换码:");
       if (!code || !code.trim()) {
@@ -745,28 +837,28 @@
         const data = await response.json();
 
         if (data.status === "success") {
-          alert(data.message);
+          showToast(data.message, 'success');
           // 刷新用户信息
           loadUserInfo();
         } else {
-          alert(data.message || "兑换失败");
+          showToast(data.message || "兑换失败", 'error');
         }
       } catch (err) {
         console.error("兑换失败:", err);
-        alert("兑换失败,请重试");
+        showToast("兑换失败,请重试", 'error');
       }
     });
 
     // 管理菜单项点击事件
     document.getElementById('admin-menu-item').addEventListener('click', () => {
-      menuDropdown.classList.remove("show");
+      menuDialog.close();
       // 直接跳转到 /admin 路径
       window.location.href = '/admin';
     });
 
     // 登出菜单项点击事件
     document.getElementById('logout-menu-item').addEventListener('click', async () => {
-      menuDropdown.classList.remove("show");
+      menuDialog.close();
 
       if (!confirm('确定要登出吗？')) {
         return;
@@ -948,9 +1040,9 @@
       icon.style.color = style.icon;
       header.querySelector('h2').textContent = style.title;
 
-      // 渲染Markdown内容
+      // 渲染Markdown内容(公告正文由后台配置，属不可信文本，必须消毒)
       if (typeof marked !== 'undefined') {
-        content.innerHTML = marked.parse(announcementConfig.content);
+        content.innerHTML = purifyHtml(marked.parse(announcementConfig.content));
       } else {
         content.textContent = announcementConfig.content;
       }
@@ -995,6 +1087,53 @@
       document.body.style.overflow = '';
     }
 
+    // 定时刷新句柄：标签页隐藏或页面卸载时清理，避免后台空转
+    let tasksRefreshTimer = null;
+    let userInfoRefreshTimer = null;
+    let refreshTimersInitialized = false;
+
+    // 启动定时刷新（幂等：未初始化或已有句柄时不会重复创建）
+    function startRefreshTimers() {
+      if (!refreshTimersInitialized) {
+        return;
+      }
+      if (tasksRefreshTimer === null) {
+        // 每30秒自动刷新任务列表（作为 WebSocket 的备用机制）
+        tasksRefreshTimer = setInterval(loadTasks, 30000);
+      }
+      if (userInfoRefreshTimer === null) {
+        // 每30秒自动刷新用户配额
+        userInfoRefreshTimer = setInterval(loadUserInfo, 30000);
+      }
+    }
+
+    // 停止定时刷新并释放句柄
+    function stopRefreshTimers() {
+      if (tasksRefreshTimer !== null) {
+        clearInterval(tasksRefreshTimer);
+        tasksRefreshTimer = null;
+      }
+      if (userInfoRefreshTimer !== null) {
+        clearInterval(userInfoRefreshTimer);
+        userInfoRefreshTimer = null;
+      }
+    }
+
+    // 标签页转入后台时暂停轮询，回到前台恢复
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        stopRefreshTimers();
+      } else {
+        startRefreshTimers();
+      }
+    });
+
+    // 页面卸载（含进入往返缓存）时彻底清理定时器
+    window.addEventListener('pagehide', () => {
+      refreshTimersInitialized = false;
+      stopRefreshTimers();
+    });
+
     // 页面加载时自动加载任务列表和用户信息
     window.addEventListener('load', () => {
       loadTasks();
@@ -1004,15 +1143,19 @@
       // 连接 WebSocket 实现实时更新
       connectWebSocket();
 
-      // 每30秒自动刷新任务列表（作为 WebSocket 的备用机制）
-      setInterval(loadTasks, 30000);
-      // 每30秒自动刷新用户配额
-      setInterval(loadUserInfo, 30000);
+      refreshTimersInitialized = true;
+      startRefreshTimers();
     });
   </script>
   <!-- 引入 marked.js 和 KaTeX -->
-  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/katex/dist/katex.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/katex/dist/contrib/auto-render.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js"
+          integrity="sha384-948ahk4ZmxYVYOc+rxN1H2gM1EJ2Duhp7uHtZ4WSLkV4Vtx5MUqnV+l7u9B+jFv+"
+          crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.js"
+          integrity="sha384-a1WQdjRj162i159OYq041X6I4K8NenkrI09LlPmiHg0YOb7CR+wJOraXwK9abpnE"
+          crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/contrib/auto-render.min.js"
+          integrity="sha384-bjyGPfbij8/NDKJhSGZNP/khQVgtHUE5exjm4Ydllo42FwIgYsdLO2lXGmRBf5Mz"
+          crossorigin="anonymous"></script>
 </body>
 </html>

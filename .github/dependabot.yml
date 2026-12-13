@@ -1,0 +1,30 @@
+# S2-09 配套：第三方 GitHub Action 固定到 commit SHA 后，必须有自动升级通道，
+# 否则 SHA 会长期冻结在旧版本（含 CVE 也不会有人提醒）。
+# 开启方式：把本文件提交到默认分支，GitHub 会自动按 schedule 提 PR。
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"
+
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps"
+
+  # 镜像 digest（Dockerfile:11 `FROM python:3.12-slim@sha256:...`）同样需要自动升级通道，
+  # 否则 digest 会冻结在上游旧版本（含 CVE 也没人提醒）——与 S2-12 的 SHA 冻结是同一个坑。
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "docker"

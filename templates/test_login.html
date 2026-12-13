@@ -1,23 +1,38 @@
 <!DOCTYPE html>
-<html>
+<html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>登录测试</title>
   <link rel="stylesheet" href="/static/console.css">
+  <script src="/static/toast.js"></script>
 </head>
 <body>
+  <main>
     <h1>登录测试</h1>
     <form id="loginForm">
-        <input type="text" id="username" placeholder="用户名" value="testuser"><br><br>
-        <input type="password" id="password" placeholder="密码" value="test123"><br><br>
+        <label for="username">用户名</label>
+        <input type="text" id="username" name="username" autocomplete="username" value="testuser"><br><br>
+        <label for="password">密码</label>
+        <input type="password" id="password" name="password" autocomplete="current-password" value="test123"><br><br>
         <button type="submit">登录</button>
     </form>
 
-    <div id="result" style="margin-top: 20px; padding: 10px; border: 1px solid #ccc;"></div>
+    <div id="result" aria-live="polite" style="margin-top: 20px; padding: 10px; border: 1px solid #ccc;"></div>
+  </main>
 
     <script>
         const form = document.getElementById('loginForm');
         const result = document.getElementById('result');
+
+        // S-03：调试页输出一律走 textContent / DOM API，禁止把响应体拼进 innerHTML
+        function appendLine(text, color, preWrap) {
+            const p = document.createElement('p');
+            if (color) p.style.color = color;
+            if (preWrap) p.style.whiteSpace = 'pre-wrap';
+            p.textContent = text;
+            result.appendChild(p);
+        }
 
         form.addEventListener('submit', async (e) => {
             e.preventDefault();
@@ -25,7 +40,8 @@
             const username = document.getElementById('username').value;
             const password = document.getElementById('password').value;
 
-            result.innerHTML = '正在登录...';
+            result.textContent = '';
+            appendLine('正在登录...');
 
             try {
                 const response = await fetch('/api/auth/login', {
@@ -36,22 +52,25 @@
 
                 const data = await response.json();
 
-                result.innerHTML = `
-                    <h3>响应信息：</h3>
-                    <p>状态码: ${response.status}</p>
-                    <p>响应数据: ${JSON.stringify(data, null, 2)}</p>
-                    <p>是否成功: ${response.ok}</p>
-                `;
+                result.textContent = '';
+                const heading = document.createElement('h3');
+                heading.textContent = '响应信息：';
+                result.appendChild(heading);
+                appendLine('状态码: ' + response.status);
+                appendLine('响应数据: ' + JSON.stringify(data, null, 2), null, true);
+                appendLine('是否成功: ' + response.ok);
 
                 if (response.ok) {
-                    result.innerHTML += '<p style="color: green;">登录成功！3秒后跳转...</p>';
+                    appendLine('登录成功！3秒后跳转...', 'green');
                     setTimeout(() => {
-                        alert('即将跳转到首页');
+                        // 原为阻塞式 alert 弹窗：会打断读屏与键盘焦点，改走 aria-live toast
+                        window.showToast('即将跳转到首页', 'success');
                         window.location.href = '/';
                     }, 3000);
                 }
             } catch (error) {
-                result.innerHTML = `<p style="color: red;">错误: ${error.message}</p>`;
+                result.textContent = '';
+                appendLine('错误: ' + (error && error.message ? error.message : String(error)), 'red');
                 console.error(error);
             }
         });

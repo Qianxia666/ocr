@@ -1,0 +1,14 @@
+# ============================================================
+# 开发 / 测试专用依赖（不要装进生产镜像）
+# 安装：pip install -r requirements.txt -r requirements-dev.txt
+# ============================================================
+
+# 测试框架
+pytest==9.2.0
+pytest-asyncio==1.5.0
+
+# HTTP 测试客户端
+# 注意：必须锁 <0.28 之外的兼容版本；httpx>=0.28 移除了 Client(app=...) 关键字，
+# 会导致 starlette 旧版 TestClient 报 TypeError。
+# 本行已在 fastapi 0.133.0 + starlette 1.3.1 下实测 21 项测试全绿。
+httpx==0.29.0

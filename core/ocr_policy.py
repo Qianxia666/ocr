@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-from typing import Any, Mapping, Optional
+from collections.abc import Mapping
+from typing import Any
 
 from core.ocr_client import OCRRequestConfig
+from core.url_security import validate_api_base_url
 
 OCR_SYSTEM_PROMPT = (
     "You are an expert OCR assistant. Extract all text from the provided image and preserve the original "
@@ -51,7 +53,7 @@ def resolve_timeout_seconds(runtime_config: Any, default: int = 120) -> int:
 
 
 def build_ocr_request_config(
-    api_config: Optional[Mapping[str, Any]],
+    api_config: Mapping[str, Any] | None,
     runtime_config: Any,
     *,
     max_retries: int,
@@ -60,10 +62,19 @@ def build_ocr_request_config(
     default_model: str = "gpt-4o",
     default_retry_delay: float = 0.5,
 ) -> OCRRequestConfig:
-    """Create OCR request config with normalized timeout/retry values."""
+    """Create OCR request config with normalized timeout/retry values.
+
+    S2-05：``api_base_url`` 是环境变量 / 管理员运行时配置，服务端会带着
+    ``Authorization: Bearer <api_key>`` 请求它。因此这里做一次 fail-closed 校验
+    （https + host 白名单 + 拒绝私网/保留网段），非法值抛
+    ``core.url_security.UnsafeAPIBaseURLError``（``ValueError`` 子类），
+    由任务错误处理统一转成用户可见的通用失败文案，不回显该 URL。
+    """
     settings = api_config or {}
 
-    api_base_url = str(settings.get("api_base_url") or default_base_url).strip()
+    api_base_url = validate_api_base_url(
+        str(settings.get("api_base_url") or default_base_url).strip()
+    )
     api_key = str(settings.get("api_key") or "").strip()
     model = str(settings.get("model") or default_model).strip()
     retry_delay = _as_positive_float(settings.get("retry_delay"), default_retry_delay)

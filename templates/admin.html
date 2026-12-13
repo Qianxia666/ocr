@@ -6,33 +6,41 @@
 <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
 <title>{{ title }}</title>
 <link href="{{ favicon_url }}" rel="icon" type="image/x-icon"/>
-<script src="https://cdn.tailwindcss.com"></script>
+<script src="/static/vendor/tailwindcss-3.4.16.min.js"></script>
   <link rel="stylesheet" href="/static/console.css">
 </head>
 <body class="h-screen bg-gradient-to-br from-blue-50 via-white to-blue-50 flex flex-col overflow-hidden">
+<!-- 跳转链接（WCAG 2.4.1）：键盘用户可一键跳过顶栏菜单，直达主内容 -->
+<a class="skip-link" href="#main-content">跳到主内容</a>
+
 <!-- 顶栏 -->
 <header class="bg-white border-b border-blue-200 shadow-sm flex-shrink-0 z-40">
 <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 sm:py-3.5 flex items-center justify-between relative">
 <h1 class="text-lg sm:text-xl md:text-2xl font-bold text-blue-700">管理后台</h1>
 <!-- 菜单按钮 -->
-<button class="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center hover:bg-blue-50 active:bg-blue-100 rounded-lg transition-all duration-200 flex-shrink-0" id="menu-btn">
+<button class="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center hover:bg-blue-50 active:bg-blue-100 rounded-lg transition-all duration-200 flex-shrink-0" id="menu-btn" type="button" aria-label="打开菜单" aria-expanded="false" aria-controls="menu-dropdown">
 <svg class="w-6 h-6 sm:w-6 sm:h-6 text-blue-700" fill="none" stroke="currentColor" viewbox="0 0 24 24">
 <path d="M4 6h16M4 12h16M4 18h16" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path>
 </svg>
 </button>
-<!-- 下拉菜单 -->
-<div id="menu-dropdown">
-<div class="menu-item" onclick="window.location.href='/'">
-<svg fill="none" stroke="currentColor" viewbox="0 0 24 24">
+<!-- 下拉菜单：改为真正的 dialog 语义。
+     仅加 role="dialog" 而不约束背景，会让 aria-modal="true" 变成对辅助技术的谎报，
+     因此配套 #menu-scrim 蒙层 + /static/dialog.js 的焦点陷阱 / Esc 关闭 / 焦点归还。 -->
+<div aria-labelledby="menu-title" aria-modal="true" id="menu-dropdown" role="dialog">
+<h2 class="visually-hidden" id="menu-title">管理后台菜单</h2>
+<a class="menu-item" href="/">
+<svg aria-hidden="true" fill="none" stroke="currentColor" viewbox="0 0 24 24">
 <path d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path>
 </svg>
           返回主页
-        </div>
+        </a>
 </div>
 </div>
 </header>
+<!-- 弹层蒙层：z-index 低于 header 的 z-40，才能让头部内的下拉层浮在其上 -->
+<div id="menu-scrim"></div>
 <!-- 主内容 -->
-<div class="flex-1 overflow-auto p-4">
+<main class="flex-1 overflow-auto p-4" id="main-content" tabindex="-1">
 <div class="max-w-7xl mx-auto">
 <div class="page-head">
 <h2 class="page-title" style="">功能模块</h2>
@@ -52,27 +60,24 @@
 </svg></span><span class="index-main"><span class="index-title">系统设置</span><span class="index-desc">控制系统功能开关</span></span><span class="index-points">注册功能开关 · 系统配置管理 · 功能权限控制</span><span class="index-go">→</span></a></div>
 </div>
 <p class="hub-foot"><span>识别台 / 管理后台 · v1.0</span><span>共 5 个模块 · 改动即时生效</span></p>
+</main>
 </div>
-</div>
+<script src="/static/dialog.js"></script>
 <script>
-    // 菜单控制
+    // 菜单控制：焦点陷阱 / Esc / 蒙层点击 / 焦点归还全部交给 dialog.js 内核，
+    // 页面侧只负责「开 / 关」，避免每个后台页重复实现一套键盘逻辑。
     const menuBtn = document.getElementById("menu-btn");
     const menuDropdown = document.getElementById("menu-dropdown");
+    const menuScrim = document.getElementById("menu-scrim");
+    const menuDialog = window.initDialog(menuDropdown, { opener: menuBtn, scrim: menuScrim });
 
-    // 切换菜单显示/隐藏
     menuBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      menuDropdown.classList.toggle("show");
-    });
-
-    // 点击页面其他地方关闭菜单
-    document.addEventListener("click", () => {
-      menuDropdown.classList.remove("show");
-    });
-
-    // 防止菜单内点击关闭菜单
-    menuDropdown.addEventListener("click", (e) => {
-      e.stopPropagation();
+      if (menuDialog.isOpen()) {
+        menuDialog.close();
+      } else {
+        menuDialog.open();
+      }
     });
   </script>
 </body>

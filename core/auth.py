@@ -1,14 +1,20 @@
-import secrets
 import logging
 import os
-from typing import Optional, Dict, Any
-from fastapi import Request, HTTPException, Response
+import secrets
+from typing import Any
+
+from fastapi import HTTPException, Request, Response
+
+# Cookie 生命周期与服务端 session_expires_at 统一由 models.user.SESSION_TTL_DAYS 决定
+from models.user import SESSION_TTL_DAYS
 
 logger = logging.getLogger(__name__)
 
 
 def _secure_session_cookie() -> bool:
-    return os.getenv("SESSION_COOKIE_SECURE", "false").strip().lower() in {"1", "true", "yes", "on"}
+    # fail-secure：缺省即 true。仅当显式设置 SESSION_COOKIE_SECURE=false/0/no/off
+    # 时才降级（本地纯 HTTP 开发），生产漏配环境变量不会再退化成非 Secure Cookie。
+    return os.getenv("SESSION_COOKIE_SECURE", "true").strip().lower() in {"1", "true", "yes", "on"}
 
 
 class AuthManager:
@@ -23,7 +29,7 @@ class AuthManager:
         """生成安全的Session Token"""
         return secrets.token_urlsafe(32)
 
-    async def login(self, username: str, password: str, response: Response) -> Optional[Dict[str, Any]]:
+    async def login(self, username: str, password: str, response: Response) -> dict[str, Any] | None:
         """
         用户登录
         - 验证用户名和密码
@@ -43,7 +49,7 @@ class AuthManager:
             key=self.session_cookie_name,
             value=new_session_token,
             path='/',
-            max_age=30 * 24 * 60 * 60,  # 30天
+            max_age=SESSION_TTL_DAYS * 24 * 60 * 60,  # 与 session_expires_at 一致
             httponly=True,
             samesite='lax',
             secure=_secure_session_cookie(),
@@ -52,7 +58,7 @@ class AuthManager:
         logger.info(f"用户 {username} 登录成功")
         return user
 
-    async def register(self, username: str, password: str) -> tuple[bool, str, Optional[str]]:
+    async def register(self, username: str, password: str) -> tuple[bool, str, str | None]:
         """
         用户注册
         - 检查用户名是否已存在
@@ -80,11 +86,10 @@ class AuthManager:
         if is_first_user:
             logger.info(f"首个用户 {username} 注册成功,已设置为管理员")
             return True, "注册成功！您是第一个用户，已自动获得管理员权限", user_id
-        else:
-            logger.info(f"新用户 {username} 注册成功")
-            return True, "注册成功", user_id
+        logger.info(f"新用户 {username} 注册成功")
+        return True, "注册成功", user_id
 
-    async def logout(self, response: Response, request: Request = None):
+    async def logout(self, response: Response, request: Request | None = None):
         """用户登出"""
         # 如果提供了 request，先清除数据库中的 session
         if request:
@@ -106,7 +111,7 @@ class AuthManager:
         )
         logger.info("用户已登出")
 
-    async def get_current_user(self, request: Request) -> Optional[Dict[str, Any]]:
+    async def get_current_user(self, request: Request) -> dict[str, Any] | None:
         """获取当前登录用户"""
         session_token = request.cookies.get(self.session_cookie_name)
         if not session_token:
@@ -117,22 +122,52 @@ class AuthManager:
             return None
         return user
 
-    async def require_user(self, request: Request) -> Dict[str, Any]:
+    async def require_user(self, request: Request) -> dict[str, Any]:
         """要求用户已登录,否则抛出异常"""
         user = await self.get_current_user(request)
         if not user:
             raise HTTPException(status_code=401, detail="未登录")
         return user
 
-    async def require_admin(self, request: Request) -> Dict[str, Any]:
+    async def require_admin(self, request: Request) -> dict[str, Any]:
         """要求管理员权限,否则抛出异常"""
         user = await self.require_user(request)
         if not user.get('is_admin'):
             raise HTTPException(status_code=403, detail="需要管理员权限")
         return user
 
+    async def reserve_quota(self, user_id: str, pages: int) -> tuple[bool, str]:
+        """原子预占配额（新代码唯一入口）。
+
+        检查与扣减由 ``UserModel.consume_pages`` 的单条条件 UPDATE 完成，
+        不存在「先查再扣」的时间窗，并发下不会超额。
+
+        返回 ``(是否预占成功, 提示文案)``。提示文案仅用于拼接用户可见错误，
+        **不参与任何判断**：失败时再读一次配额只是为了告诉用户"还差多少"，
+        即使读到的值已被其他并发请求改变，也不会影响 True/False 结论。
+        """
+        if not isinstance(pages, int) or isinstance(pages, bool) or pages <= 0:
+            return False, "请求页数无效"
+
+        if await self.user_model.consume_pages(user_id, pages):
+            logger.info(f"用户 {user_id} 预留配额 {pages} 页")
+            return True, "配额充足"
+
+        # 以下仅为文案，不参与判定
+        quota = await self.user_model.get_quota(user_id)
+        if not quota:
+            return False, "无法获取用户配额信息"
+        remaining = max(int(quota.get("remaining_pages", 0)), 0)
+        return False, f"配额不足,需要{pages}页,剩余{remaining}页"
+
     async def check_quota(self, user_id: str, required_pages: int) -> tuple[bool, str]:
-        """检查用户配额是否充足"""
+        """检查用户配额是否充足
+
+        .. deprecated::
+            只读检查，返回值随时会被并发请求作废。新代码请改用
+            :meth:`reserve_quota`（单条 SQL 原子预占），不要再用
+            「check_quota 通过后再 deduct_quota」的组合。
+        """
         if not isinstance(required_pages, int) or isinstance(required_pages, bool) or required_pages <= 0:
             return False, "请求页数无效"
         quota = await self.user_model.get_quota(user_id)
@@ -145,7 +180,12 @@ class AuthManager:
         return True, "配额充足"
 
     async def deduct_quota(self, user_id: str, pages: int) -> bool:
-        """扣除用户配额"""
+        """扣除用户配额
+
+        .. deprecated::
+            已被 :meth:`reserve_quota` 取代。单独调用它无法阻止「先查后扣」
+            造成的并发超额；仍保留仅为不破坏既有调用方的导入与签名。
+        """
         success = await self.user_model.deduct_pages(user_id, pages)
         if success:
             logger.info(f"用户 {user_id} 扣除配额 {pages} 页")
@@ -155,7 +195,7 @@ class AuthManager:
 
 
 # 全局认证管理器实例(将在main.py中初始化)
-auth_manager: Optional[AuthManager] = None
+auth_manager: AuthManager | None = None
 
 
 def get_auth_manager() -> AuthManager:

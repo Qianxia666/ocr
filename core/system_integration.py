@@ -3,20 +3,22 @@
 """
 import asyncio
 import logging
-from typing import Dict, Any, Optional, Callable
-from datetime import datetime
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
 
-from .timeout_manager import TimeoutManager, TimeoutLevel
-from .error_handler import ErrorHandler
-from .system_monitor import SystemMonitor
-from .recovery_manager import RecoveryManager
 from models.websocket_messages import MessageFactory
+
+from .error_handler import ErrorHandler
+from .recovery_manager import RecoveryManager
+from .system_monitor import SystemMonitor
+from .timeout_manager import TimeoutLevel, TimeoutManager
 
 logger = logging.getLogger(__name__)
 
 class SystemIntegration:
     """绯荤粺闆嗘垚鍣?- 缁熶竴绠＄悊鎵€鏈夎秴鏃躲€侀敊璇鐞嗐€佺洃鎺у拰鎭㈠鍔熻兘"""
-    
+
     def __init__(self, runtime_config=None, websocket_manager=None):
         """
         鍒濆鍖栫郴缁熼泦鎴愬櫒
@@ -39,37 +41,25 @@ class SystemIntegration:
         # 鍒濆鍖栫姸鎬?
         self._initialized = False
         self._shutdown_event = asyncio.Event()
-
-        # 设置组件间的回调
-        self._setup_component_callbacks()
+        # 原 _setup_component_callbacks() 已整体删除（死代码）：它注册的
+        # set_warning_callback / set_alert_callback / set_notification_callback
+        # 在四个组件上都不存在，全部被注释掉，只剩一句 warning 噪音。
+        # 组件间通知现由 error_handler / system_monitor 内部经 WebsocketManager 广播承担；
+        # 需要接线时按真实接口重写，而不是保留注释掉的调用。
+        # 后台任务句柄：create_task 的返回值必须被持有，否则可能被 GC 提前回收，
+        # 关闭时也无从 cancel。
+        self._background_tasks: set[asyncio.Task] = set()
+        # 关闭幂等标记：与 _initialized 解耦，避免「半初始化」被早退漏关。
+        self._shutdown_done = False
 
         logger.info("system integration created")
-    
-    def _setup_component_callbacks(self):
-        """设置组件间的回调函数"""
-        # 娉ㄩ噴鎺変笉瀛樺湪鐨勫洖璋冩柟娉曪紝閬垮厤鍚姩閿欒
-        # TODO: 鏍规嵁瀹為檯缁勪欢鎺ュ彛瀹炵幇鍥炶皟鏈哄埗
-        # 瓒呮椂绠＄悊鍣ㄥ洖璋?
-        # self.timeout_manager.set_warning_callback(self._on_timeout_warning)
-        # self.timeout_manager.set_timeout_callback(self._on_timeout_occurred)
-        
-        # 閿欒澶勭悊鍣ㄥ洖璋?
-        # self.error_handler.set_recovery_callback(self._on_error_recovery)
-        
-        # 绯荤粺鐩戞帶鍣ㄥ洖璋?
-        # self.system_monitor.set_alert_callback(self._on_system_alert)
-        
-        # 鎭㈠绠＄悊鍣ㄥ洖璋?
-        # self.recovery_manager.set_notification_callback(self._on_recovery_notification)
-        
-        logger.warning("component callbacks are temporarily disabled")
-    
-    def _resolve_max_retries(self, max_retries: Optional[int]) -> int:
+
+    def _resolve_max_retries(self, max_retries: int | None) -> int:
         """瑙ｆ瀽鏈€澶ч噸璇曟鏁伴厤缃紝纭繚杩斿洖鏈夋晥鍊?"""
         if max_retries is not None:
             candidate = max_retries
         elif self._runtime_config is not None and hasattr(self._runtime_config, 'max_retries'):
-            candidate = getattr(self._runtime_config, 'max_retries')
+            candidate = self._runtime_config.max_retries
         else:
             candidate = 3
 
@@ -79,12 +69,17 @@ class SystemIntegration:
             resolved = 3
 
         return max(1, resolved)
-    
+
     async def initialize(self):
-        """鍒濆鍖栨墍鏈夌粍浠?"""
+        """初始化所有组件"""
         if self._initialized:
             return
-        
+
+        # 允许 shutdown 之后重新 initialize：清掉一次性的关闭状态，
+        # 否则监控循环一启动就会因为 _shutdown_event 已置位而立刻退出。
+        self._shutdown_done = False
+        self._shutdown_event.clear()
+
         try:
             # 鍒濆鍖栧悇涓粍浠?
             await self.timeout_manager.start()
@@ -93,56 +88,108 @@ class SystemIntegration:
                 await self.error_handler.initialize()
             except Exception as e:
                 logger.warning(f"错误处理器初始化失败: {e}")
-            
+
             try:
                 await self.system_monitor.initialize()
             except Exception as e:
                 logger.warning(f"系统监控器初始化失败: {e}")
-            
+
             try:
                 await self.recovery_manager.initialize()
             except Exception as e:
                 logger.warning(f"恢复管理器初始化失败: {e}")
-            
+
             # 鍚姩鐩戞帶浠诲姟
-            asyncio.create_task(self._monitoring_loop())
-            
+            self._spawn_background_task("monitoring", self._monitoring_loop())
+
             self._initialized = True
             logger.info("系统集成器初始化完成")
-            
+
         except Exception as e:
             logger.error(f"系统集成器初始化失败: {e}")
             raise
-    
+
     async def shutdown(self):
-        """鍏抽棴鎵€鏈夌粍浠?"""
-        if not self._initialized:
+        """关闭所有组件（幂等）。
+
+        注意不能用 ``if not self._initialized: return`` 判早退：
+        ``initialize()`` 中途失败时 ``_initialized`` 仍为 False，但
+        ``timeout_manager.start()`` 可能已经起了定时器，早退会漏关它们。
+        这里改用独立的 ``_shutdown_done`` 标记，只保证「不重复关」。
+        """
+        if self._shutdown_done:
             return
-        
+        self._shutdown_done = True
+
         try:
             # 设置关闭事件
             self._shutdown_event.set()
-            
-            # 关闭各个组件
-            await self.timeout_manager.stop()
-            # await self.error_handler.shutdown()
-            # await self.system_monitor.shutdown()
-            # await self.recovery_manager.shutdown()
-            
+
+            # 先停后台任务（监控循环），再关组件：否则组件被关掉后监控循环仍会访问它们
+            await self._stop_background_tasks()
+
+            # 关闭各个组件：每个组件独立 try/except，
+            # 一个组件关不掉不能阻断其余组件的清理。
+            await self._shutdown_component("timeout_manager", self.timeout_manager)
+            await self._shutdown_component("error_handler", self.error_handler)
+            await self._shutdown_component("system_monitor", self.system_monitor)
+            await self._shutdown_component("recovery_manager", self.recovery_manager)
+
             self._initialized = False
             logger.info("system integration shutdown complete")
-            
+
         except Exception as e:
             logger.error(f"系统集成器关闭失败: {e}")
-    
+
+    def _spawn_background_task(self, name: str, coro) -> asyncio.Task:
+        """创建后台任务并持有句柄。
+
+        裸 ``asyncio.create_task`` 的返回值没有引用，事件循环外无人持有，
+        可能被 GC 提前回收，关闭时也无从 cancel。
+        """
+        task = asyncio.create_task(coro, name=f"system_integration:{name}")
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+        return task
+
+    async def _stop_background_tasks(self) -> None:
+        """取消并等待所有后台任务，异常只记录不抛出。"""
+        tasks = [task for task in self._background_tasks if not task.done()]
+        if not tasks:
+            return
+
+        for task in tasks:
+            task.cancel()
+
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        for result in results:
+            if isinstance(result, asyncio.CancelledError):
+                continue
+            if isinstance(result, Exception):
+                logger.error(
+                    "background task raised during shutdown: %s", result, exc_info=result
+                )
+
+    async def _shutdown_component(self, name: str, component) -> None:
+        """关闭单个组件；失败只记日志，不影响其余组件。"""
+        shutdown = getattr(component, "shutdown", None) or getattr(component, "stop", None)
+        if shutdown is None:
+            logger.warning("component %s has no shutdown()/stop()", name)
+            return
+        try:
+            await shutdown()
+        except Exception:
+            logger.error("component %s shutdown failed", name, exc_info=True)
+
     # ========== 任务处理相关方法 ==========
-    
+
     async def execute_with_protection(self,
                                     task_id: str,
                                     operation: Callable,
+                                    *args,
                                     timeout_level: TimeoutLevel = TimeoutLevel.API_REQUEST,
                                     recovery_strategy: str = "auto",
-                                    max_retries: Optional[int] = None,
+                                    max_retries: int | None = None,
                                     **kwargs) -> Any:
         """
         鎵ц鍙椾繚鎶ょ殑鎿嶄綔 - 鍖呭惈瓒呮椂銆侀敊璇鐞嗗拰鎭㈠鏈哄埗
@@ -155,61 +202,84 @@ class SystemIntegration:
         :return: 鎿嶄綔缁撴灉
         """
         checkpoint_id = None
-        last_error = None
         attempts_allowed = self._resolve_max_retries(max_retries)
-        
+
         try:
-            # 浣跨敤闈為€掑綊鐨勯噸璇曟満鍒?
+            # 使用非递归的重试机制
             for attempt in range(attempts_allowed):
+                is_last_attempt = attempt == attempts_allowed - 1
                 timeout_context = None
                 timeout_stopped = False
                 try:
-                    # 鍒涘缓妫€鏌ョ偣锛堜粎鍦ㄧ涓€娆″皾璇曟椂鍒涘缓锛?
-                    if attempt == 0:
-                        from .recovery_manager import CheckpointType
-                        checkpoint_id = await self.recovery_manager.create_checkpoint(
-                            task_id=task_id,
-                            checkpoint_type=CheckpointType.TASK_START,
-                            progress=0.0,
-                            state_data={"operation": operation.__name__, **kwargs}
-                        )
-                    
-                    # 鍚姩瓒呮椂淇濇姢
-                    timeout_context = await self.timeout_manager.start_timeout(
-                        timeout_id=f"{task_id}:{operation.__name__}:{attempt}",
-                        level=timeout_level,
-                        task_id=task_id,
-                        metadata={"operation": operation.__name__, "attempt": attempt}
-                    )
-                    
+                    # ── 准备阶段：检查点 + 超时计时 ──
+                    # 准备阶段的失败不是业务失败：除末次尝试外只记录并进入下一轮，
+                    # 避免把"计时器没起来"当成被保护的操作本身失败而上抛。
                     try:
-                        # 鎵ц鎿嶄綔
-                        result = await operation(**kwargs)
-                        
-                        # 鍋滄瓒呮椂淇濇姢
+                        # 创建检查点（仅第一次尝试时创建）
+                        if attempt == 0:
+                            from .recovery_manager import CheckpointType
+                            checkpoint_id = await self.recovery_manager.create_checkpoint(
+                                task_id=task_id,
+                                checkpoint_type=CheckpointType.TASK_START,
+                                progress=0.0,
+                                state_data={"operation": operation.__name__, **kwargs}
+                            )
+
+                        # 启动超时保护
+                        timeout_context = await self.timeout_manager.start_timeout(
+                            timeout_id=f"{task_id}:{operation.__name__}:{attempt}",
+                            level=timeout_level,
+                            task_id=task_id,
+                            metadata={"operation": operation.__name__, "attempt": attempt}
+                        )
+                    except Exception as setup_error:
+                        if is_last_attempt:
+                            raise
+                        logger.warning(
+                            "task %s attempt %s/%s setup failed, retrying: %s",
+                            task_id,
+                            attempt + 1,
+                            attempts_allowed,
+                            setup_error,
+                        )
+                        continue
+
+                    # ── 执行阶段 ──
+                    try:
+                        # 执行操作
+                        result = await operation(*args, **kwargs)
+
+                        # 停止超时保护
                         await self.timeout_manager.stop_timeout(timeout_context.timeout_id)
                         timeout_stopped = True
-                        
-                        # 娓呯悊妫€鏌ョ偣
+
+                        # 清理检查点
                         if checkpoint_id:
                             await self.recovery_manager.cleanup_checkpoint(checkpoint_id)
-                        
-                        return result
-                        
-                    except asyncio.TimeoutError as e:
-                        # 澶勭悊瓒呮椂閿欒
-                        await self._handle_timeout_error(task_id, timeout_context, str(e))
-                        raise
-                        
-                    except Exception as e:
 
-                        last_error = e
-                        # 澶勭悊鍏朵粬閿欒
-                        if attempt < attempts_allowed - 1:
+                        return result
+
+                    except TimeoutError as e:
+                        # 超时：先记录事件/发送通知，再按"总尝试次数"重试。
+                        # 这里不走 error_handler，避免在已耗时的超时上再叠加退避延时。
+                        await self._handle_timeout_error(task_id, timeout_context, str(e))
+                        if not is_last_attempt:
+                            logger.info(
+                                "task %s timed out on attempt %s/%s, retrying",
+                                task_id,
+                                attempt + 1,
+                                attempts_allowed,
+                            )
+                            continue
+                        raise
+
+                    except Exception as e:
+                        # 其他异常：由 error_handler 决定是否重试；
+                        # should_retry 为假或已到末次尝试时立即抛出**原始异常**。
+                        if not is_last_attempt:
                             recovery_result = await self.error_handler.handle_error(
                                 e, task_id, recovery_strategy
                             )
-
                             if recovery_result.should_retry:
                                 logger.info(
                                     "task %s scheduled for retry attempt %s/%s",
@@ -217,33 +287,31 @@ class SystemIntegration:
                                     attempt + 2,
                                     attempts_allowed,
                                 )
-                                continue  # 缁х画涓嬩竴娆￠噸璇?
-                        # 濡傛灉鏄渶鍚庝竴娆￠噸璇曟垨鑰呬笉闇€瑕侀噸璇曪紝鎶涘嚭寮傚父
+                                continue
                         raise
 
-                except Exception as e:
-
-                    # 濡傛灉鎵€鏈夐噸璇曢兘澶辫触浜嗭紝鎶涘嚭鏈€鍚庣殑閿欒
-                    if attempt == attempts_allowed - 1:
-                        raise
                 finally:
                     if timeout_context and not timeout_stopped:
                         try:
                             await self.timeout_manager.stop_timeout(timeout_context.timeout_id)
                         except Exception as stop_error:
-                            logger.warning("stop_timeout_failed timeout_id=%s error=%s", timeout_context.timeout_id, stop_error)
-            
+                            logger.warning(
+                                "stop_timeout_failed timeout_id=%s error=%s",
+                                timeout_context.timeout_id,
+                                stop_error,
+                            )
+
         except Exception as e:
             # 鏈€缁堝紓甯稿鐞?
             if checkpoint_id:
                 await self.recovery_manager.mark_checkpoint_failed(
                     checkpoint_id, str(e)
                 )
-            
+
             # 鍙戦€侀敊璇€氱煡
             await self._send_error_notification(task_id, str(e))
             raise
-    
+
     async def monitor_task_execution(self, task_id: str, total_pages: int = 1):
         """
         鐩戞帶浠诲姟鎵ц杩囩▼
@@ -253,21 +321,20 @@ class SystemIntegration:
         try:
             # 璁板綍浠诲姟寮€濮?
             await self.system_monitor.record_task_start(task_id, total_pages)
-            
+
             # 鍚姩浠诲姟绾ц秴鏃朵繚鎶?
-            timeout_context = await self.timeout_manager.start_timeout(
+            return await self.timeout_manager.start_timeout(
                 timeout_id=f"task_execution:{task_id}",
                 level=TimeoutLevel.TASK_EXECUTION,
                 task_id=task_id,
                 metadata={"total_pages": total_pages}
             )
-            
-            return timeout_context
-            
+
+
         except Exception as e:
             logger.error(f"任务监控启动失败 {task_id}: {e}")
             raise
-    
+
     async def complete_task_monitoring(self, task_id: str, timeout_context, success: bool = True):
         """
         完成任务监控
@@ -279,13 +346,13 @@ class SystemIntegration:
             # 鍋滄瓒呮椂淇濇姢
             if timeout_context:
                 await self.timeout_manager.stop_timeout(timeout_context.timeout_id)
-            
+
             # 记录任务完成
             await self.system_monitor.record_task_completion(task_id, success)
-            
+
         except Exception as e:
             logger.error(f"任务监控完成失败 {task_id}: {e}")
-    
+
     async def finalize_task_monitoring(self, task_id: str, timeout_context):
         """Stop a monitoring context without recording a second completion."""
         if not timeout_context:
@@ -296,12 +363,12 @@ class SystemIntegration:
             logger.warning("任务监控清理失败 %s: %s", task_id, exc)
 
     # ========== API璋冪敤淇濇姢 ==========
-    
+
     async def protected_api_call(self,
                                 task_id: str,
                                 api_func: Callable,
                                 *args,
-                                max_retries: Optional[int] = None,
+                                max_retries: int | None = None,
                                 **kwargs):
         """
         鍙椾繚鎶ょ殑API璋冪敤 - 鍖呭惈瓒呮椂鍜岄噸璇曟満鍒?
@@ -315,50 +382,50 @@ class SystemIntegration:
             1 if max_retries is None else max_retries
         )
         return await self.execute_with_protection(
-            task_id=task_id,
-            operation=api_func,
+            task_id,
+            api_func,
+            *args,
             timeout_level=TimeoutLevel.API_REQUEST,
             recovery_strategy="auto",
             max_retries=resolved_retries,
-            *args,
             **kwargs
         )
-    
+
     # ========== 绯荤粺鐘舵€佹煡璇?==========
-    
-    async def get_system_health(self) -> Dict[str, Any]:
+
+    async def get_system_health(self) -> dict[str, Any]:
         """鑾峰彇绯荤粺鍋ュ悍鐘舵€?"""
         try:
             timeout_stats = await self.timeout_manager.get_statistics()
             error_stats = self.error_handler.get_statistics()
             system_metrics = self.system_monitor.get_current_metrics() or {}
             recovery_stats = self.recovery_manager.get_statistics()
-            
+
             return {
-                "timestamp": datetime.now().isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
                 "overall_status": "healthy",  # 鍙互鏍规嵁鍚勭粍浠剁姸鎬佽绠?
                 "timeout_manager": timeout_stats,
                 "error_handler": error_stats,
                 "system_monitor": system_metrics,
                 "recovery_manager": recovery_stats
             }
-            
+
         except Exception as e:
             logger.error(f"获取系统健康状态失败: {e}")
             return {
-                "timestamp": datetime.now().isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
                 "overall_status": "error",
                 "error": str(e)
             }
-    
+
     # ========== 回调处理方法 ==========
-    
-    async def _on_timeout_warning(self, timeout_id: str, task_id: str, 
+
+    async def _on_timeout_warning(self, timeout_id: str, task_id: str,
                                 elapsed_time: float, total_timeout: float):
         """澶勭悊瓒呮椂棰勮"""
         try:
             percentage = (elapsed_time / total_timeout) * 100
-            
+
             # 鍙戦€佽秴鏃堕璀︽秷鎭?
             if self.websocket_manager:
                 message = MessageFactory.create_timeout_warning(
@@ -373,12 +440,12 @@ class SystemIntegration:
                 await self.websocket_manager.send_to_task_subscribers(
                     task_id, message.to_dict()
                 )
-            
+
             logger.warning(f"任务 {task_id} 超时预警: {percentage:.1f}% ({elapsed_time:.1f}s/{total_timeout}s)")
-            
+
         except Exception as e:
             logger.error(f"处理超时预警失败: {e}")
-    
+
     async def _on_timeout_occurred(self, timeout_id: str, task_id: str, elapsed_time: float):
         """处理超时发生"""
         try:
@@ -395,13 +462,13 @@ class SystemIntegration:
                 await self.websocket_manager.send_to_task_subscribers(
                     task_id, message.to_dict()
                 )
-            
+
             logger.error(f"任务 {task_id} 发生超时: {elapsed_time:.1f}s")
-            
+
         except Exception as e:
             logger.error(f"处理超时发生失败: {e}")
-    
-    async def _on_error_recovery(self, task_id: str, error_type: str, 
+
+    async def _on_error_recovery(self, task_id: str, error_type: str,
                                recovery_action: str, success: bool):
         """澶勭悊閿欒鎭㈠"""
         try:
@@ -428,15 +495,15 @@ class SystemIntegration:
                 await self.websocket_manager.send_to_task_subscribers(
                     task_id, message.to_dict()
                 )
-            
+
             status = "成功" if success else "失败"
             logger.info(f"任务 {task_id} 错误恢复{status}: {error_type} -> {recovery_action}")
-            
+
         except Exception as e:
             logger.error(f"处理错误恢复失败: {e}")
-    
-    async def _on_system_alert(self, alert_type: str, message: str, 
-                             severity: str, metrics: Dict[str, Any]):
+
+    async def _on_system_alert(self, alert_type: str, message: str,
+                             severity: str, metrics: dict[str, Any]):
         """澶勭悊绯荤粺鍛婅"""
         try:
             # 鍙戦€佺郴缁熷憡璀︽秷鎭?
@@ -448,21 +515,21 @@ class SystemIntegration:
                     current_value=metrics.get("current_value", 0.0),
                     threshold=metrics.get("threshold", 0.0),
                     message=message,
-                    triggered_at=datetime.now().isoformat(),
+                    triggered_at=datetime.now(UTC).isoformat(),
                     context=metrics,
                 )
                 await self.websocket_manager.broadcast(
                     alert_message.to_dict(),
                     require_admin=True,
                 )
-            
+
             logger.warning(f"系统告警 ({severity}): {alert_type} - {message}")
-            
+
         except Exception as e:
             logger.error(f"处理系统告警失败: {e}")
-    
-    async def _on_recovery_notification(self, event_type: str, task_id: str, 
-                                      message: str, data: Dict[str, Any]):
+
+    async def _on_recovery_notification(self, event_type: str, task_id: str,
+                                      message: str, data: dict[str, Any]):
         """澶勭悊鎭㈠閫氱煡"""
         try:
             # 鍙戦€佹仮澶嶉€氱煡娑堟伅
@@ -478,24 +545,24 @@ class SystemIntegration:
                 await self.websocket_manager.send_to_task_subscribers(
                     task_id, recovery_message.to_dict()
                 )
-            
+
             logger.info(f"恢复通知 {task_id}: {event_type} - {message}")
-            
+
         except Exception as e:
             logger.error(f"处理恢复通知失败: {e}")
-    
+
     # ========== 鍐呴儴鏂规硶 ==========
-    
+
     async def _handle_timeout_error(self, task_id: str, timeout_context, error_msg: str):
         """澶勭悊瓒呮椂閿欒"""
         try:
             # 记录超时事件
             await self.error_handler.handle_error(
-                asyncio.TimeoutError(error_msg), 
-                task_id, 
+                TimeoutError(error_msg),
+                task_id,
                 "auto"
             )
-            
+
             # 鍙戦€佽秴鏃堕敊璇€氱煡
             if self.websocket_manager:
                 message = MessageFactory.create_timeout_exceeded(
@@ -509,10 +576,10 @@ class SystemIntegration:
                 await self.websocket_manager.send_to_task_subscribers(
                     task_id, message.to_dict()
                 )
-            
+
         except Exception as e:
             logger.error(f"处理超时错误失败: {e}")
-    
+
     async def _send_error_notification(self, task_id: str, error_msg: str):
         """鍙戦€侀敊璇€氱煡"""
         try:
@@ -525,7 +592,7 @@ class SystemIntegration:
                 )
         except Exception as e:
             logger.error(f"发送错误通知失败: {e}")
-    
+
     async def _monitoring_loop(self):
         """鐩戞帶寰幆 - 瀹氭湡妫€鏌ョ郴缁熺姸鎬?"""
         while not self._shutdown_event.is_set():
@@ -533,15 +600,15 @@ class SystemIntegration:
                 # 妫€鏌ョ郴缁熻祫婧?
                 metrics = await self.system_monitor._collect_system_metrics()
                 await self.system_monitor._check_system_alerts(metrics)
-                
+
                 # 娓呯悊杩囨湡鏁版嵁
                 # await self.timeout_manager.cleanup_expired_timeouts()
                 # await self.error_handler.cleanup_old_records()
                 # await self.recovery_manager.cleanup_expired_checkpoints()
-                
+
                 # 绛夊緟涓嬩竴娆℃鏌?
                 await asyncio.sleep(30)  # 姣?0绉掓鏌ヤ竴娆?
-                
+
             except asyncio.CancelledError:
                 break
             except Exception as e:
@@ -549,7 +616,7 @@ class SystemIntegration:
                 await asyncio.sleep(60)  # 鍙戠敓寮傚父鏃剁瓑寰呮洿闀挎椂闂?
 
 # 鍏ㄥ眬绯荤粺闆嗘垚鍣ㄥ疄渚?
-system_integration: Optional[SystemIntegration] = None
+system_integration: SystemIntegration | None = None
 
 async def init_system_integration(runtime_config=None, websocket_manager=None):
     """
@@ -571,6 +638,6 @@ async def shutdown_system_integration():
         system_integration = None
         logger.info("全局系统集成器已关闭")
 
-def get_system_integration() -> Optional[SystemIntegration]:
+def get_system_integration() -> SystemIntegration | None:
     """鑾峰彇鍏ㄥ眬绯荤粺闆嗘垚鍣ㄥ疄渚?"""
     return system_integration

@@ -3,58 +3,55 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
-import tempfile
-from datetime import datetime
-from typing import Any, Callable, Optional
+import re
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
 
+from core.public_errors import (
+    public_task_error,
+    sanitize_task_info,
+    truncate_error_detail,
+)
+from core.routes._common import MAX_TASK_ID_LENGTH, build_task_guards
+from core.routes._common import cleanup_temp_file as _cleanup_temp_file
+from core.routes._common import raise_internal_error as _raise_internal_error
+from core.routes._common import write_upload_to_temp_file as _write_upload_to_temp_file
+from models.database import page_result_model, task_model
 
-def _cleanup_temp_file(path: Optional[str], logger: Optional[logging.Logger] = None, context: str = "") -> None:
-    if path and os.path.exists(path):
-        try:
-            os.unlink(path)
-        except OSError as exc:
-            if logger:
-                logger.warning("temp_file_cleanup_failed path=%s context=%s error=%s", path, context, exc)
+# 批量上传的文件数上限（与错误文案共用同一个来源，避免两处各写一个 20）
+MAX_BATCH_FILES = 20
+# 批量状态查询的任务数上限
+MAX_BATCH_STATUS_TASKS = 50
+# 下载文件名里只允许安全字符：task_id 来自 URL 路径，直接拼进
+# Content-Disposition 会带来 CRLF/引号破坏头部的风险
+_UNSAFE_FILENAME_CHARS = re.compile(r"[^A-Za-z0-9_.-]")
 
 
-def _raise_internal_error(logger: logging.Logger, code: str, exc: Exception, **context: Any) -> None:
-    context_str = " ".join(f"{key}={value}" for key, value in context.items() if value is not None)
-    logger.error("task_route_failed code=%s %s error=%s", code, context_str, exc, exc_info=True)
-    raise HTTPException(status_code=500, detail="internal server error", headers={"X-Error-Code": code})
+# 批量接口允许逐条回显的 HTTP 状态码：仅限业务语义的 4xx（参数/鉴权/配额/超限）。
+# 5xx 或非字符串 detail 一律降级为固定文案，防止内部异常文本随批量结果下发。
+_BATCH_ITEM_SAFE_STATUS = frozenset({400, 403, 413, 422})
 
 
-async def _write_upload_to_temp_file(
-    upload_file: UploadFile,
-    *,
-    suffix: str,
-    max_file_size_mb: int,
-    error_message: str,
-) -> tuple[str, float]:
-    tmp_file_path: Optional[str] = None
-    try:
-        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp_file:
-            tmp_file_path = tmp_file.name
-            chunk_size = 1024 * 1024
-            total_size = 0
-            max_file_size = max_file_size_mb * 1024 * 1024
-
-            while chunk := await upload_file.read(chunk_size):
-                total_size += len(chunk)
-                if total_size > max_file_size:
-                    raise HTTPException(status_code=400, detail=error_message)
-                tmp_file.write(chunk)
-
-        if total_size <= 0:
-            raise HTTPException(status_code=400, detail="empty file")
-
-        return tmp_file_path, total_size / (1024 * 1024)
-    except Exception:
-        _cleanup_temp_file(tmp_file_path)
-        raise
+def _safe_batch_item_error(
+    exc: HTTPException, filename: str | None, logger: logging.Logger, user_id: str | None = None
+) -> str:
+    """S-12: 批量任务单文件失败文案，内部异常文本只进日志。"""
+    detail = exc.detail
+    if exc.status_code in _BATCH_ITEM_SAFE_STATUS and isinstance(detail, str) and 0 < len(detail) <= 200:
+        return detail
+    logger.error(
+        "batch_task_item_internal_error route=submit_batch_tasks user_id=%s filename=%s status=%s detail=%r",
+        user_id,
+        filename,
+        exc.status_code,
+        detail,
+        exc_info=True,
+    )
+    return "文件处理失败"
 
 
 def _calculate_page_statistics(pages: list[dict[str, Any]]) -> dict[str, Any]:
@@ -119,29 +116,15 @@ def register_task_advanced_routes(
 
     router = APIRouter()
 
-    def _require_task_manager():
-        manager = get_task_manager()
-        if not manager:
-            raise HTTPException(status_code=503, detail="任务管理器未初始化")
-        return manager
-
-    def _require_auth_manager():
-        auth_manager = get_auth_manager()
-        if not auth_manager:
-            raise HTTPException(status_code=503, detail="认证管理器未初始化")
-        return auth_manager
-
-    async def _require_task_access(request: Request, task_id: str):
-        """Require a logged-in task owner or administrator."""
-        auth_manager = _require_auth_manager()
-        task_manager = _require_task_manager()
-        user = await auth_manager.require_user(request)
-        task_info = await task_manager.get_task_info(task_id)
-        if not task_info:
-            raise HTTPException(status_code=404, detail="任务不存在")
-        if not user.get("is_admin") and task_info.get("user_id") != user.get("id"):
-            raise HTTPException(status_code=404, detail="任务不存在")
-        return user, task_info
+    # 三个守卫与 basic 路由共用一套实现（文案/状态码统一），见 core/routes/_common.py
+    (
+        _require_task_manager,
+        _require_auth_manager,
+        _require_task_access,
+    ) = build_task_guards(
+        get_task_manager=get_task_manager,
+        get_auth_manager=get_auth_manager,
+    )
 
     async def _inspect_pdf_source(pdf_source: Any) -> tuple[int, float]:
         return await asyncio.to_thread(check_pdf_info, pdf_source)
@@ -151,13 +134,12 @@ def register_task_advanced_routes(
         request: Request,
         page: int = Query(1, ge=1),
         page_size: int = Query(100, ge=1, le=1000),
-        user_id: Optional[str] = Query(None),
-        search: Optional[str] = Query(None),
+        user_id: str | None = Query(None),
+        search: str | None = Query(None),
     ):
         auth_manager = _require_auth_manager()
         try:
             await auth_manager.require_admin(request)
-            from models.database import task_model
 
             offset = (page - 1) * page_size
             tasks = await task_model.get_all_tasks_with_users(
@@ -181,21 +163,28 @@ def register_task_advanced_routes(
         except HTTPException:
             raise
         except Exception as exc:
-            _raise_internal_error(logger, "TASK_ADMIN_LIST_FAILED", exc, page=page, page_size=page_size, user_id=user_id)
+            _raise_internal_error(
+                logger,
+                "TASK_ADMIN_LIST_FAILED",
+                exc,
+                route="list_all_tasks_api",
+                page=page,
+                page_size=page_size,
+                user_id=user_id,
+            )
 
     @router.get(f"/{password}/api/admin/tasks/stats" if password else "/api/admin/tasks/stats")
-    async def get_tasks_stats_api(request: Request, user_id: Optional[str] = Query(None)):
+    async def get_tasks_stats_api(request: Request, user_id: str | None = Query(None)):
         auth_manager = _require_auth_manager()
         try:
             await auth_manager.require_admin(request)
-            from models.database import task_model
 
             stats = await task_model.get_task_stats_by_user(user_id=user_id)
             return JSONResponse({"status": "success", "data": stats})
         except HTTPException:
             raise
         except Exception as exc:
-            _raise_internal_error(logger, "TASK_ADMIN_STATS_FAILED", exc, user_id=user_id)
+            _raise_internal_error(logger, "TASK_ADMIN_STATS_FAILED", exc, route="get_tasks_stats_api", user_id=user_id)
 
     @router.post(f"/{password}/api/admin/tasks/{{task_id}}/cancel" if password else "/api/admin/tasks/{task_id}/cancel")
     async def cancel_task_api(request: Request, task_id: str):
@@ -208,14 +197,17 @@ def register_task_advanced_routes(
         except HTTPException:
             raise
         except Exception as exc:
-            _raise_internal_error(logger, "TASK_ADMIN_CANCEL_FAILED", exc, task_id=task_id)
+            _raise_internal_error(logger, "TASK_ADMIN_CANCEL_FAILED", exc, route="cancel_task_api", task_id=task_id)
 
-    @router.get(f"/{password}/api/admin/tasks/{{task_id}}/content" if password else "/api/admin/tasks/{task_id}/content")
+    @router.get(
+        f"/{password}/api/admin/tasks/{{task_id}}/content"
+        if password
+        else "/api/admin/tasks/{task_id}/content"
+    )
     async def get_task_content_api(request: Request, task_id: str):
         auth_manager = _require_auth_manager()
         try:
             await auth_manager.require_admin(request)
-            from models.database import page_result_model, task_model
 
             task = await task_model.get_task(task_id)
             if not task:
@@ -234,7 +226,8 @@ def register_task_advanced_routes(
                         "page_number": page.get("page_number"),
                         "status": page.get("status"),
                         "content": page.get("content", ""),
-                        "error_message": page.get("error_message"),
+                        # 管理员接口：保留诊断价值但截断，避免整段内部文本下发
+                        "error_message": truncate_error_detail(page.get("error_message")),
                     }
                     for page in page_results
                 ],
@@ -244,7 +237,13 @@ def register_task_advanced_routes(
         except HTTPException:
             raise
         except Exception as exc:
-            _raise_internal_error(logger, "TASK_ADMIN_CONTENT_FAILED", exc, task_id=task_id)
+            _raise_internal_error(
+                logger,
+                "TASK_ADMIN_CONTENT_FAILED",
+                exc,
+                route="get_task_content_api",
+                task_id=task_id,
+            )
 
     @router.post(f"/{password}/api/async/image" if password else "/api/async/image")
     async def submit_async_image_task(file: UploadFile, request: Request):
@@ -256,7 +255,7 @@ def register_task_advanced_routes(
         if not file.content_type or not file.content_type.startswith("image/"):
             raise HTTPException(status_code=400, detail="不支持的文件类型，请上传图片文件")
 
-        tmp_file_path: Optional[str] = None
+        tmp_file_path: str | None = None
         quota_reserved = False
         task_submitted = False
         try:
@@ -266,10 +265,10 @@ def register_task_advanced_routes(
                 max_file_size_mb=runtime_config.max_image_size_mb,
                 error_message=f"文件过大，最大支持{runtime_config.max_image_size_mb}MB",
             )
-            has_quota, quota_message = await auth_manager.check_quota(user["id"], 1)
-            if not has_quota or not await auth_manager.deduct_quota(user["id"], 1):
+            # 单条原子预占：取代 check_quota + deduct_quota 的两步写法
+            quota_reserved, quota_message = await auth_manager.reserve_quota(user["id"], 1)
+            if not quota_reserved:
                 raise HTTPException(status_code=403, detail=f"quota exceeded: {quota_message}")
-            quota_reserved = True
             client_ip = get_client_ip(request)
             task_id = await task_manager.submit_image_task_from_file(
                 file_path=tmp_file_path,
@@ -309,7 +308,14 @@ def register_task_advanced_routes(
             _cleanup_temp_file(tmp_file_path, logger, "submit_async_image_task")
             if quota_reserved and not task_submitted:
                 await auth_manager.user_model.refund_pages(user["id"], 1)
-            _raise_internal_error(logger, "TASK_ASYNC_IMAGE_SUBMIT_FAILED", exc, filename=file.filename)
+            _raise_internal_error(
+                logger,
+                "TASK_ASYNC_IMAGE_SUBMIT_FAILED",
+                exc,
+                route="submit_async_image_task",
+                user_id=user.get("id"),
+                filename=file.filename,
+            )
 
     @router.post(f"/{password}/api/async/pdf" if password else "/api/async/pdf")
     async def submit_async_pdf_task(file: UploadFile, request: Request):
@@ -321,7 +327,7 @@ def register_task_advanced_routes(
         if file.content_type != "application/pdf":
             raise HTTPException(status_code=400, detail="不支持的文件类型，请上传PDF文件")
 
-        tmp_file_path: Optional[str] = None
+        tmp_file_path: str | None = None
         quota_reserved = False
         task_submitted = False
         page_count = 0
@@ -343,10 +349,9 @@ def register_task_advanced_routes(
             if page_count > runtime_config.max_pdf_pages:
                 raise HTTPException(status_code=400, detail=f"PDF页数过多，最大支持{runtime_config.max_pdf_pages}页")
 
-            has_quota, quota_message = await auth_manager.check_quota(user["id"], page_count)
-            if not has_quota or not await auth_manager.deduct_quota(user["id"], page_count):
+            quota_reserved, quota_message = await auth_manager.reserve_quota(user["id"], page_count)
+            if not quota_reserved:
                 raise HTTPException(status_code=403, detail=f"quota exceeded: {quota_message}")
-            quota_reserved = True
 
             client_ip = get_client_ip(request)
             task_id = await task_manager.submit_pdf_task_from_file(
@@ -390,7 +395,14 @@ def register_task_advanced_routes(
             _cleanup_temp_file(tmp_file_path, logger, "submit_async_pdf_task")
             if quota_reserved and not task_submitted:
                 await auth_manager.user_model.refund_pages(user["id"], page_count)
-            _raise_internal_error(logger, "TASK_ASYNC_PDF_SUBMIT_FAILED", exc, filename=file.filename)
+            _raise_internal_error(
+                logger,
+                "TASK_ASYNC_PDF_SUBMIT_FAILED",
+                exc,
+                route="submit_async_pdf_task",
+                user_id=user.get("id"),
+                filename=file.filename,
+            )
 
     @router.post(f"/{password}/api/async/batch" if password else "/api/async/batch")
     async def submit_batch_tasks(files: list[UploadFile], request: Request):
@@ -399,8 +411,8 @@ def register_task_advanced_routes(
         user = await auth_manager.require_user(request)
         if not files:
             raise HTTPException(status_code=400, detail="未收到文件")
-        if len(files) > 20:
-            raise HTTPException(status_code=400, detail="批量上传最多支持20个文件")
+        if len(files) > MAX_BATCH_FILES:
+            raise HTTPException(status_code=400, detail=f"批量上传最多支持{MAX_BATCH_FILES}个文件")
 
         try:
             client_ip = get_client_ip(request)
@@ -408,7 +420,7 @@ def register_task_advanced_routes(
             failed_files = []
 
             for file in files:
-                tmp_file_path: Optional[str] = None
+                tmp_file_path: str | None = None
                 reserved_pages = 0
                 task_submitted = False
                 try:
@@ -419,8 +431,8 @@ def register_task_advanced_routes(
                             max_file_size_mb=runtime_config.max_image_size_mb,
                             error_message=f"图片文件过大(最大{runtime_config.max_image_size_mb}MB)",
                         )
-                        has_quota, quota_message = await auth_manager.check_quota(user["id"], 1)
-                        if not has_quota or not await auth_manager.deduct_quota(user["id"], 1):
+                        quota_ok, quota_message = await auth_manager.reserve_quota(user["id"], 1)
+                        if not quota_ok:
                             raise HTTPException(status_code=403, detail=f"quota exceeded: {quota_message}")
                         reserved_pages = 1
                         task_id = await task_manager.submit_image_task_from_file(
@@ -458,11 +470,16 @@ def register_task_advanced_routes(
                             failed_files.append({"filename": file.filename, "error": "PDF文件没有可处理页面"})
                             continue
                         if page_count > runtime_config.max_pdf_pages:
-                            failed_files.append({"filename": file.filename, "error": f"PDF页数过多(最大{runtime_config.max_pdf_pages}页)"})
+                            failed_files.append(
+                                {
+                                    "filename": file.filename,
+                                    "error": f"PDF页数过多(最大{runtime_config.max_pdf_pages}页)",
+                                }
+                            )
                             continue
 
-                        has_quota, quota_message = await auth_manager.check_quota(user["id"], page_count)
-                        if not has_quota or not await auth_manager.deduct_quota(user["id"], page_count):
+                        quota_ok, quota_message = await auth_manager.reserve_quota(user["id"], page_count)
+                        if not quota_ok:
                             raise HTTPException(status_code=403, detail=f"quota exceeded: {quota_message}")
                         reserved_pages = page_count
 
@@ -494,10 +511,21 @@ def register_task_advanced_routes(
                     else:
                         failed_files.append({"filename": file.filename, "error": "不支持的文件类型"})
                 except HTTPException as exc:
-                    failed_files.append({"filename": file.filename, "error": str(exc.detail)})
+                    failed_files.append(
+                        {
+                            "filename": file.filename,
+                            "error": _safe_batch_item_error(exc, file.filename, logger, user.get("id")),
+                        }
+                    )
                 except Exception as exc:
                     failed_files.append({"filename": file.filename, "error": "文件处理失败"})
-                    logger.warning("batch_task_item_failed filename=%s error=%s", file.filename, exc)
+                    logger.warning(
+                        "batch_task_item_failed route=submit_batch_tasks user_id=%s filename=%s error=%s",
+                        user.get("id"),
+                        file.filename,
+                        exc,
+                        exc_info=True,
+                    )
                 finally:
                     _cleanup_temp_file(tmp_file_path, logger, "submit_batch_tasks")
                     if reserved_pages and not task_submitted:
@@ -518,7 +546,14 @@ def register_task_advanced_routes(
         except HTTPException:
             raise
         except Exception as exc:
-            _raise_internal_error(logger, "TASK_BATCH_SUBMIT_FAILED", exc, files_count=len(files))
+            _raise_internal_error(
+                logger,
+                "TASK_BATCH_SUBMIT_FAILED",
+                exc,
+                route="submit_batch_tasks",
+                user_id=user.get("id"),
+                files_count=len(files),
+            )
 
     @router.post(f"/{password}/api/tasks/batch/status" if password else "/api/tasks/batch/status")
     async def get_batch_tasks_status(task_ids: dict, request: Request):
@@ -526,12 +561,21 @@ def register_task_advanced_routes(
         auth_manager = _require_auth_manager()
         user = await auth_manager.require_user(request)
         task_id_list = task_ids.get("task_ids", [])
-        if not isinstance(task_id_list, list) or any(not isinstance(task_id, str) or not task_id.strip() for task_id in task_id_list):
+        if not isinstance(task_id_list, list) or any(
+            not isinstance(task_id, str) or not task_id.strip() for task_id in task_id_list
+        ):
             raise HTTPException(status_code=400, detail="task_ids必须是非空字符串数组")
         if not task_id_list:
             raise HTTPException(status_code=400, detail="未提供任务ID")
-        if len(task_id_list) > 50:
-            raise HTTPException(status_code=400, detail="批量查询最多支持50个任务")
+        if len(task_id_list) > MAX_BATCH_STATUS_TASKS:
+            raise HTTPException(
+                status_code=400, detail=f"批量查询最多支持{MAX_BATCH_STATUS_TASKS}个任务"
+            )
+        # task_id 会原样回显进响应，限制长度避免「请求体放大成响应体」；
+        # 顺手去掉首尾空白，避免 " abc " 与 "abc" 命中两份缓存/两次查询。
+        if any(len(task_id) > MAX_TASK_ID_LENGTH for task_id in task_id_list):
+            raise HTTPException(status_code=400, detail="task_id过长")
+        task_id_list = [task_id.strip() for task_id in task_id_list]
 
         try:
             tasks_status = []
@@ -548,7 +592,15 @@ def register_task_advanced_routes(
                                 "progress": task_info.get("progress", 0),
                                 "created_at": task_info["created_at"],
                                 "completed_at": task_info.get("completed_at"),
-                                "error_message": task_info.get("error_message"),
+                                # S-12：内部异常文本只进日志
+                                "error_message": public_task_error(
+                                    task_info.get("status"),
+                                    task_info.get("error_message"),
+                                    logger,
+                                    task_id=task_id,
+                                    user_id=user.get("id"),
+                                    route="get_batch_tasks_status",
+                                ),
                             }
                         )
                     else:
@@ -572,34 +624,55 @@ def register_task_advanced_routes(
         except HTTPException:
             raise
         except Exception as exc:
-            _raise_internal_error(logger, "TASK_BATCH_STATUS_FAILED", exc, task_count=len(task_id_list))
+            _raise_internal_error(
+                logger,
+                "TASK_BATCH_STATUS_FAILED",
+                exc,
+                route="get_batch_tasks_status",
+                user_id=user.get("id"),
+                task_count=len(task_id_list),
+            )
 
     @router.get(f"/{password}/api/tasks/{{task_id}}/pages" if password else "/api/tasks/{task_id}/pages")
     async def get_task_pages_api(task_id: str, request: Request):
         task_manager = _require_task_manager()
         try:
-            _, task_info = await _require_task_access(request, task_id)
+            # _require_task_access 也会访问数据库（get_task_info），必须放进 try，
+            # 否则 sqlite 异常会绕过统一 500 处理（无 X-Error-Code、无上下文日志）。
+            await _require_task_access(request, task_id)
             pages = await task_manager.get_task_pages(task_id)
-            if not pages and not task_info:
+            if not pages:
+                # task_info 已在上面校验非空，这里只需判断是否真的没有页面结果
                 raise HTTPException(status_code=404, detail="任务不存在")
 
+            # S-12：页面级内部异常文本只进日志
+            safe_pages = [
+                sanitize_task_info(
+                    page, logger, route="get_task_pages_api", task_id=task_id
+                )
+                for page in pages
+            ]
             return JSONResponse(
                 {
                     "status": "success",
                     "data": {
                         "task_id": task_id,
-                        "pages": pages,
-                        "total_pages": len(pages),
-                        "page_statistics": _calculate_page_statistics(pages),
+                        "pages": safe_pages,
+                        "total_pages": len(safe_pages),
+                        "page_statistics": _calculate_page_statistics(safe_pages),
                     },
                 }
             )
         except HTTPException:
             raise
         except Exception as exc:
-            _raise_internal_error(logger, "TASK_PAGES_FAILED", exc, task_id=task_id)
+            _raise_internal_error(logger, "TASK_PAGES_FAILED", exc, route="get_task_pages_api", task_id=task_id)
 
-    @router.get(f"/{password}/api/tasks/{{task_id}}/pages/{{page_num}}" if password else "/api/tasks/{task_id}/pages/{page_num}")
+    @router.get(
+        f"/{password}/api/tasks/{{task_id}}/pages/{{page_num}}"
+        if password
+        else "/api/tasks/{task_id}/pages/{page_num}"
+    )
     async def get_task_page_api(task_id: str, page_num: int, request: Request):
         task_manager = _require_task_manager()
         if page_num < 1:
@@ -613,16 +686,31 @@ def register_task_advanced_routes(
                     raise HTTPException(status_code=404, detail="页码超出范围")
                 raise HTTPException(status_code=404, detail="页面结果不存在")
 
+            # S-12：页面级内部异常文本只进日志
+            safe_page_result = sanitize_task_info(
+                page_result, logger, route="get_task_page_api", task_id=task_id
+            )
             return JSONResponse(
                 {
                     "status": "success",
-                    "data": {"task_id": task_id, "page_number": page_num, "page_result": page_result},
+                    "data": {
+                        "task_id": task_id,
+                        "page_number": page_num,
+                        "page_result": safe_page_result,
+                    },
                 }
             )
         except HTTPException:
             raise
         except Exception as exc:
-            _raise_internal_error(logger, "TASK_PAGE_FAILED", exc, task_id=task_id, page_num=page_num)
+            _raise_internal_error(
+                logger,
+                "TASK_PAGE_FAILED",
+                exc,
+                route="get_task_page_api",
+                task_id=task_id,
+                page_num=page_num,
+            )
 
     @router.get(f"/{password}/api/tasks/{{task_id}}/progress" if password else "/api/tasks/{task_id}/progress")
     async def get_task_progress_detail_api(task_id: str, request: Request):
@@ -636,7 +724,13 @@ def register_task_advanced_routes(
         except HTTPException:
             raise
         except Exception as exc:
-            _raise_internal_error(logger, "TASK_PROGRESS_FAILED", exc, task_id=task_id)
+            _raise_internal_error(
+                logger,
+                "TASK_PROGRESS_FAILED",
+                exc,
+                route="get_task_progress_detail_api",
+                task_id=task_id,
+            )
 
     @router.get(f"/{password}/api/tasks/{{task_id}}/batches" if password else "/api/tasks/{task_id}/batches")
     async def get_task_batches_api(task_id: str, request: Request):
@@ -657,7 +751,7 @@ def register_task_advanced_routes(
         except HTTPException:
             raise
         except Exception as exc:
-            _raise_internal_error(logger, "TASK_BATCHES_FAILED", exc, task_id=task_id)
+            _raise_internal_error(logger, "TASK_BATCHES_FAILED", exc, route="get_task_batches_api", task_id=task_id)
 
     @router.get(f"/{password}/api/tasks/{{task_id}}/export" if password else "/api/tasks/{task_id}/export")
     async def export_task_result_api(
@@ -666,25 +760,33 @@ def register_task_advanced_routes(
         format: str = Query("json", description="导出格式: json, txt, md"),
     ):
         task_manager = _require_task_manager()
-        await _require_task_access(request, task_id)
-        if format not in ["json", "txt", "md"]:
+        if format not in ("json", "txt", "md"):
             raise HTTPException(status_code=400, detail="不支持的导出格式，支持: json, txt, md")
 
         try:
+            # 归属校验与 format 校验同样会触库/依赖参数，统一放进 try，
+            # 保证 500 走统一文案（X-Error-Code）而不是裸异常
+            user, _ = await _require_task_access(request, task_id)
             task_result = await task_manager.get_task_result(task_id)
             if not task_result:
                 raise HTTPException(status_code=404, detail="任务不存在")
-            if task_result["status"] != "completed":
+            if task_result.get("status") != "completed":
                 raise HTTPException(status_code=400, detail="任务未完成，无法导出")
 
+            # S-12：导出体同样不带内部异常文本
+            task_result = sanitize_task_info(
+                task_result, logger, route="export_task_result_api", task_id=task_id, user_id=user.get("id")
+            )
+
             content = task_result.get("content", "")
-            filename = f"task_{task_id}_result"
+            # task_id 来自 URL 路径，只保留安全字符再拼进响应头，避免 CRLF/引号破坏内容。
+            filename = _UNSAFE_FILENAME_CHARS.sub("_", f"task_{task_id}_result")
 
             if format == "json":
                 response_content = json.dumps(
                     {
                         "task_id": task_id,
-                        "export_time": datetime.now().isoformat(),
+                        "export_time": datetime.now(UTC).isoformat(),
                         "task_info": task_result,
                         "content": content,
                     },
@@ -706,13 +808,20 @@ def register_task_advanced_routes(
                 content=response_content,
                 media_type=media_type,
                 headers={
-                    "Content-Disposition": f"attachment; filename={filename}",
+                    "Content-Disposition": f'attachment; filename="{filename}"',
                     "Content-Type": f"{media_type}; charset=utf-8",
                 },
             )
         except HTTPException:
             raise
         except Exception as exc:
-            _raise_internal_error(logger, "TASK_EXPORT_FAILED", exc, task_id=task_id, format=format)
+            _raise_internal_error(
+                logger,
+                "TASK_EXPORT_FAILED",
+                exc,
+                route="export_task_result_api",
+                task_id=task_id,
+                format=format,
+            )
 
     app.include_router(router)
