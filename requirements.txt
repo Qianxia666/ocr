@@ -13,7 +13,7 @@ websockets==12.0
 # PDF和图像处理
 # Pillow 10.2.0 存在 CRITICAL 级 GHSA-332p-7hrc-92wf（TIFF 解码堆溢出）及多个 HIGH，升级至 13.0.0
 # PyMuPDF 1.23.26 存在多个 HIGH，升级至 1.26.7（渲染 API 已冒烟验证兼容）
-PyMuPDF==1.26.7
+PyMuPDF==2.2
 Pillow==13.0.0
 
 # 数据库
