@@ -8,7 +8,7 @@ python-multipart==0.0.34
 # HTTP/WebSocket
 # aiohttp 3.9.3 存在多个已披露漏洞，升级至 3.14.4
 aiohttp==3.14.5
-websockets==12.0
+websockets==17.4
 
 # PDF和图像处理
 # Pillow 10.2.0 存在 CRITICAL 级 GHSA-332p-7hrc-92wf（TIFF 解码堆溢出）及多个 HIGH，升级至 13.0.0
