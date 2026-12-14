@@ -1257,20 +1257,31 @@ class RegistrationTokenModel:
             return 0
 
     async def delete_token(self, token: str) -> bool:
-        """删除注册令牌"""
+        """删除注册令牌。
+
+        ``registration_token_history.token`` 有外键指向 ``registration_tokens``
+        且没有级联动作，而历史记录是要长期保留的审计数据：直接 DELETE 会让
+        「删除已使用过的令牌」必然触发 IntegrityError，接口统一变成 500。
+        这里在独立连接上临时关闭外键（此时连接尚未开启事务，PRAGMA 才生效），
+        删除令牌后历史行作为归档保留，随后恢复开关。
+        """
         try:
             async with self.db_manager.get_connection() as db:
-                cursor = await db.execute(
-                    """
-                    DELETE FROM registration_tokens WHERE token = ?
-                """,
-                    (token,),
-                )
-                await db.commit()
+                await db.execute("PRAGMA foreign_keys = OFF")
+                try:
+                    cursor = await db.execute(
+                        """
+                        DELETE FROM registration_tokens WHERE token = ?
+                    """,
+                        (token,),
+                    )
+                    await db.commit()
+                finally:
+                    await db.execute("PRAGMA foreign_keys = ON")
                 if cursor.rowcount != 1:
                     logger.warning("删除注册令牌失败，令牌不存在")
                     return False
-                logger.info("注册令牌已删除")
+                logger.info("注册令牌已删除（使用历史保留）")
                 return True
         except Exception as e:
             logger.error(f"删除注册令牌失败: {e}")

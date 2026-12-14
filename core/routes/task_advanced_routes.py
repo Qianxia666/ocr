@@ -156,6 +156,11 @@ def register_task_advanced_routes(
             )
             total = await task_model.count_tasks(user_id_filter=user_id, search_query=search)
 
+            # 与 get_task_content_api 口径一致：管理员保留诊断信息但统一切断，
+            # 避免整段可能含内部路径/上游原文的错误文本随列表下发。
+            for task in tasks:
+                task["error_message"] = truncate_error_detail(task.get("error_message"))
+
             return JSONResponse(
                 {
                     "status": "success",

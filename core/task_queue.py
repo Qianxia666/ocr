@@ -944,20 +944,32 @@ class WorkerPool:
             self._log("info", f"worker {worker_id} loop exited")
 
     async def cancel_task(self, task_id: str, reason: str = "任务已取消") -> bool:
-        """取消正在处理的任务"""
+        """取消正在处理的任务。
+
+        只有「确实取消成功」才返回 True。worker 在 ``task_done()`` 之后才把任务
+        从 ``_active_tasks`` 移除，因此已经跑完、正在写库的任务仍会命中这里；
+        此时 ``cancel()`` 无效、``await`` 正常返回，若仍报 True 会误发
+        ``task_cancelled`` 并对一个已完成任务整单退配额。
+        """
         async with self._lock:
             processing_task = self._active_tasks.get(task_id)
             if not processing_task:
                 return False
             self._cancellation_reasons[task_id] = reason
-            processing_task.cancel()
+            if not processing_task.cancel():
+                # 协程已结束：清理标记，交给调用方按「未取消」处理
+                self._cancellation_reasons.pop(task_id, None)
+                return False
         try:
             await processing_task
         except asyncio.CancelledError:
-            pass
+            return True
         except Exception as exc:
             self._log("warning", f"task {task_id} raised while awaiting cancel: {exc}")
-        return True
+            return True
+        # cancel() 请求发出后协程仍正常返回：任务在取消生效前已完成
+        self._log("info", f"task {task_id} finished before cancel took effect")
+        return False
 
     async def scale_workers(self, target_count: int) -> bool:
         """Scale worker pool"""

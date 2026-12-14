@@ -1318,21 +1318,8 @@ class TaskManager:
             if int(result_summary.get("successful_pages") or 0) == 0:
                 raise ValueError("PDF 所有页面处理失败，未生成任何有效结果")
 
-            # 4. 更新任务状态为完成
-            processing_time = time.time() - start_time
-            log.info(f"更新PDF任务状态为完成 {task_item.task_id}...")
-            update_success = await task_model.update_task_status(
-                task_item.task_id,
-                TaskStatus.COMPLETED,
-                progress=100.0,
-                processed_pages=result_summary.get("successful_pages", 0),
-            )
-            if not update_success:
-                log.error(f"更新PDF任务状态为完成失败 {task_item.task_id}")
-            else:
-                log.info(f"PDF任务状态已更新为完成 {task_item.task_id}")
-
-            # 5. 验证数据库中的页面结果
+            # 4. 验证数据库中的页面结果（终态必须在空内容修复之后再落，
+            #    否则修复期间被停机中断会把已写好的 COMPLETED 覆盖成 FAILED）
             log.info(f"验证数据库中的页面结果 {task_item.task_id}...")
             page_results = await page_result_model.get_task_page_results(task_item.task_id)
             log.info(f"数据库中找到 {len(page_results)} 个页面结果")
@@ -1418,6 +1405,20 @@ class TaskManager:
                 finally:
                     if pdf_document:
                         await self._close_task_pdf_document(pdf_document)
+
+            # 5. 更新任务状态为完成（空内容修复已结束，终态只落一次）
+            processing_time = time.time() - start_time
+            log.info(f"更新PDF任务状态为完成 {task_item.task_id}...")
+            update_success = await task_model.update_task_status(
+                task_item.task_id,
+                TaskStatus.COMPLETED,
+                progress=100.0,
+                processed_pages=successful_pages,
+            )
+            if not update_success:
+                log.error(f"更新PDF任务状态为完成失败 {task_item.task_id}")
+            else:
+                log.info(f"PDF任务状态已更新为完成 {task_item.task_id}")
 
             # 6. 发送任务完成消息
             if self.websocket_manager:
