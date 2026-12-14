@@ -184,9 +184,11 @@ class DatabaseManager:
             )
 
             # 初始化IP滥用检测设置（从环境变量读取默认值）
+            # 默认关闭：该检测按 client_ip 聚合账户数，NAT/共享出口下容易误伤，
+            # 需要时由管理员在设置页或 IP_ABUSE_DETECTION_ENABLED=true 显式开启。
             import os
 
-            ip_abuse_enabled = os.getenv("IP_ABUSE_DETECTION_ENABLED", "true")
+            ip_abuse_enabled = os.getenv("IP_ABUSE_DETECTION_ENABLED", "false")
             ip_abuse_threshold = os.getenv("IP_ABUSE_ACCOUNTS_THRESHOLD", "3")
             ip_abuse_days = os.getenv("IP_ABUSE_DAYS_WINDOW", "7")
 
@@ -1310,7 +1312,16 @@ class IPTrackingModel:
         self.db_manager = db_manager
 
     async def record_ocr_activity(self, user_id: str, client_ip: str) -> bool:
-        """记录用户OCR活动的IP地址"""
+        """记录用户OCR活动的IP地址
+
+        空值 / ``unknown`` 不是可归属的客户端地址（例如取不到 ``request.client``
+        或代理头缺失），写入后会把大量无关账户聚到同一个「IP」上，造成 IP 滥用
+        误判，因此直接跳过、不参与统计。
+        """
+        client_ip = str(client_ip or "").strip()
+        if not client_ip or client_ip.lower() == "unknown":
+            logger.debug("客户端 IP 缺失，跳过 OCR 活动记录: 用户 %s", user_id)
+            return False
         try:
             async with self.db_manager.get_connection() as db:
                 await db.execute(
@@ -1557,7 +1568,7 @@ class IPTrackingModel:
         try:
             import os
 
-            ip_abuse_enabled = os.getenv("IP_ABUSE_DETECTION_ENABLED", "true")
+            ip_abuse_enabled = os.getenv("IP_ABUSE_DETECTION_ENABLED", "false")
             ip_abuse_threshold = os.getenv("IP_ABUSE_ACCOUNTS_THRESHOLD", "3")
             ip_abuse_days = os.getenv("IP_ABUSE_DAYS_WINDOW", "7")
 

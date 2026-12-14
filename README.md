@@ -158,13 +158,13 @@ curl -fsS http://localhost:54188/healthz
 | `TURNSTILE_ENABLED` | `false` | 登录 / 注册的人机验证开关 |
 | `TURNSTILE_SITE_KEY` | 空 | 启用时必填 |
 | `TURNSTILE_SECRET_KEY` | 空 | 启用时必填，缺失会导致验证直接失败 |
-| `LOGIN_RATE_LIMIT_ENABLED` | `true` | 登录服务端限速（进程内滑动窗口，Compose 未透传） |
+| `LOGIN_RATE_LIMIT_ENABLED` | `true` | 登录服务端限速（进程内滑动窗口，按客户端 IP 计数） |
 | `LOGIN_RATE_LIMIT_MAX` | `10` | 窗口内允许的尝试次数，超限返回 429 + `Retry-After` |
 | `LOGIN_RATE_LIMIT_WINDOW` | `60` | 滑动窗口长度（秒） |
-| `IP_ABUSE_DETECTION_ENABLED` | `true` | 同 IP 多账号检测（Compose 未透传） |
+| `IP_ABUSE_DETECTION_ENABLED` | `false` | 同 IP 多账号检测（默认关闭，避免 NAT/共享出口误伤） |
 | `IP_ABUSE_ACCOUNTS_THRESHOLD` | `3` | 同一 IP 的账号数阈值 |
 | `IP_ABUSE_DAYS_WINDOW` | `7` | 检测时间窗口（天） |
-| `WS_MAX_CONNECTIONS` | `500` | WebSocket 并发连接上限，超出以 `1013` 关闭（Compose 未透传） |
+| `WS_MAX_CONNECTIONS` | `500` | WebSocket 并发连接上限，超出以 `1013` 关闭 |
 | `IMG_MAX_PIXELS` | `50000000` | 解码前的像素上限，用于拦截解压炸弹（Compose 未透传） |
 | `ALLOWED_API_BASE_HOSTS` | 空 | 追加 `API_BASE_URL` 主机白名单，逗号分隔，以 `.` 开头表示后缀匹配（Compose 未透传） |
 | `ALLOW_HTTP_API_BASE_URL` | 空 | 设为 `1` 才允许 `http://` 上游，且目标必须是回环地址（本地模型场景） |
@@ -392,7 +392,7 @@ curl -b cookies.txt -OJ "$HOST$PREFIX/api/tasks/<task_id>/export?format=md"
 
 **反代到 HTTPS 后登录态丢失，或日志里的客户端 IP 全是代理地址？**
 
-`SESSION_COOKIE_SECURE` 的代码缺省是 `true`，但 `.env.example` 与 `docker-compose.yml` 给的是 `false`。上 HTTPS 后必须改成 `true`；同时设置 `TRUST_PROXY_HEADERS=true` 并由代理传递 `X-Forwarded-For`，否则登录限速与 IP 检测看到的是代理地址。注意程序只取 `X-Forwarded-For` 的**最右**一跳。
+`SESSION_COOKIE_SECURE` 的代码缺省是 `true`，但 `.env.example` 与 `docker-compose.yml` 给的是 `false`。上 HTTPS 后必须改成 `true`；同时设置 `TRUST_PROXY_HEADERS=true` 并由代理传递 `X-Forwarded-For`，否则登录限速与 IP 检测看到的是代理地址。注意程序只取 `X-Forwarded-For` 的**最右**一跳，该实现仅支持**单层可信代理**：多级代理时最右一跳是最后一级代理地址，需让最外层代理覆盖写入（而非追加）该头。
 
 **离线 / 内网环境页面样式错乱或公式不渲染？**
 
@@ -568,17 +568,17 @@ Everything is environment-driven; `.env` is loaded by `python-dotenv` at startup
 | Variable | Default | Notes |
 | --- | --- | --- |
 | `SESSION_COOKIE_SECURE` | `true` in code; `false` in `.env.example` and Compose | `Secure` flag on the session cookie; must be `true` behind HTTPS |
-| `TRUST_PROXY_HEADERS` | `false` | Trust proxy headers; only the **rightmost** `X-Forwarded-For` hop is used, then `X-Real-IP` |
+| `TRUST_PROXY_HEADERS` | `false` | Trust proxy headers; only the **rightmost** `X-Forwarded-For` hop is used, then `X-Real-IP`. Supports a **single** trusted proxy hop only; with multi-hop proxies the outermost proxy must overwrite (not append) the header. |
 | `TURNSTILE_ENABLED` | `false` | Cloudflare Turnstile on login and registration |
 | `TURNSTILE_SITE_KEY` | empty | Required when enabled |
 | `TURNSTILE_SECRET_KEY` | empty | Required when enabled; missing secret makes verification always fail |
-| `LOGIN_RATE_LIMIT_ENABLED` | `true` | In-process sliding window (not passed through by Compose) |
+| `LOGIN_RATE_LIMIT_ENABLED` | `true` | In-process sliding window, counted per client IP |
 | `LOGIN_RATE_LIMIT_MAX` | `10` | Attempts per window before 429 + `Retry-After` |
 | `LOGIN_RATE_LIMIT_WINDOW` | `60` | Window length in seconds |
-| `IP_ABUSE_DETECTION_ENABLED` | `true` | Same-IP multi-account detection (not passed through by Compose) |
+| `IP_ABUSE_DETECTION_ENABLED` | `false` | Same-IP multi-account detection (off by default to avoid NAT/shared-egress false positives) |
 | `IP_ABUSE_ACCOUNTS_THRESHOLD` | `3` | Distinct accounts per IP before action |
 | `IP_ABUSE_DAYS_WINDOW` | `7` | Lookback window in days |
-| `WS_MAX_CONNECTIONS` | `500` | WebSocket connection cap, excess closed with `1013` (not passed through by Compose) |
+| `WS_MAX_CONNECTIONS` | `500` | WebSocket connection cap, excess closed with `1013` |
 | `IMG_MAX_PIXELS` | `50000000` | Pre-decode pixel cap, decompression-bomb guard (not passed through by Compose) |
 | `ALLOWED_API_BASE_HOSTS` | empty | Extra upstream hosts for `API_BASE_URL`, comma-separated; a leading `.` means suffix match (not passed through by Compose) |
 | `ALLOW_HTTP_API_BASE_URL` | empty | Set to `1` to allow `http://` upstreams, loopback targets only |
@@ -796,7 +796,7 @@ Known limits: there is no per-request CSRF token (protection relies on `SameSite
 
 **Every endpoint 404s after setting `PASSWORD`.** It is a path prefix, not a password. With `PASSWORD=abc` the endpoints move to `/abc/api/...`, `/abc/process/image` and `/abc/ws`, while `/login`, `/register`, `/admin`, `/healthz`, `/api/auth/login`, `/api/auth/register`, `/api/user-agreement/current` and `/api/registration/validate-token` stay unprefixed. Under Compose the variable is mandatory and an empty value aborts startup.
 
-**Sessions break after putting HTTPS in front, or logs show the proxy IP.** `SESSION_COOKIE_SECURE` defaults to `true` in code but ships as `false` in `.env.example` and `docker-compose.yml`. Set it to `true` behind HTTPS, and set `TRUST_PROXY_HEADERS=true` with the proxy forwarding `X-Forwarded-For`; only the rightmost hop is trusted.
+**Sessions break after putting HTTPS in front, or logs show the proxy IP.** `SESSION_COOKIE_SECURE` defaults to `true` in code but ships as `false` in `.env.example` and `docker-compose.yml`. Set it to `true` behind HTTPS, and set `TRUST_PROXY_HEADERS=true` with the proxy forwarding `X-Forwarded-For`; only the rightmost hop is trusted, which assumes a **single** trusted proxy: with multi-hop proxies the outermost proxy must overwrite (not append) the header.
 
 **Styling or math rendering breaks on an offline network.** Tailwind is bundled at `/static/vendor/tailwindcss-3.4.16.min.js`, but `marked`, `DOMPurify`, KaTeX and `github-markdown-css` still load from jsDelivr. Fully offline deployments need those files copied into `static/` with the template references rewritten.
 

@@ -465,7 +465,7 @@ async def test_reserve_quota_is_atomic_under_concurrency():
 
 
 def test_login_rate_limit_returns_429_with_retry_after(client, monkeypatch):
-    """S-04: 连续 MAX 次失败登录后第 MAX+1 次必须 429 + Retry-After，且不暴露账号是否存在。"""
+    """S-04: 同一 IP 连续 MAX 次失败登录后第 MAX+1 次必须 429 + Retry-After，且不暴露账号是否存在。"""
     import main as main_module
 
     limiter = main_module.login_limiter
@@ -474,12 +474,10 @@ def test_login_rate_limit_returns_429_with_retry_after(client, monkeypatch):
     ghost_username = "s04_no_such_user_at_all"
     client.post("/api/auth/register", json={"username": username, "password": password})
 
-    # 收紧额度便于断言；key 含用户名，不会误伤其他用例
+    # 收紧额度便于断言；按 IP 计数，重置 key 即可隔离其他用例
     monkeypatch.setattr(limiter, "max_attempts", 3)
-    existing_key = f"testclient:{username}"
-    ghost_key = f"testclient:{ghost_username}"
-    limiter.reset(existing_key)
-    limiter.reset(ghost_key)
+    rate_limit_key = "testclient"
+    limiter.reset(rate_limit_key)
 
     try:
         for attempt in range(3):
@@ -494,7 +492,8 @@ def test_login_rate_limit_returns_429_with_retry_after(client, monkeypatch):
         assert int(retry_after) >= 1
         assert blocked.json()["detail"] == "登录尝试过于频繁，请稍后再试"
 
-        # 不存在的用户名同样按 (IP, 用户名) 计数，超限后响应与存在账号的完全一致 → 无枚举通道
+        # 不存在的用户名同样按 IP 计数，超限后响应与存在账号的完全一致 → 无枚举通道
+        limiter.reset(rate_limit_key)
         for _ in range(3):
             ghost = client.post("/api/auth/login", json={"username": ghost_username, "password": "WrongPass123"})
             assert ghost.status_code == 401, ghost.text
@@ -504,13 +503,12 @@ def test_login_rate_limit_returns_429_with_retry_after(client, monkeypatch):
         assert ghost_blocked.json() == blocked.json(), "超限响应不得区分账号是否存在"
 
         # 登录成功必须清零计数，否则正常用户会被前序失败拖累
-        limiter.reset(existing_key)
+        limiter.reset(rate_limit_key)
         ok = client.post("/api/auth/login", json={"username": username, "password": password})
         assert ok.status_code == 200, ok.text
-        assert limiter.peek(existing_key) == 0, "登录成功后必须清零该 key 的失败计数"
+        assert limiter.peek(rate_limit_key) == 0, "登录成功后必须清零该 key 的失败计数"
     finally:
-        limiter.reset(existing_key)
-        limiter.reset(ghost_key)
+        limiter.reset(rate_limit_key)
 
 
 def test_sliding_window_limiter_expires_and_resets():
@@ -551,10 +549,11 @@ def test_sliding_window_limiter_caps_tracked_keys():
     assert limiter.evicted_keys == 18
 
 
-def test_login_rate_limit_is_per_username_not_per_ip(client, monkeypatch):
-    """S-04: 同一出口 IP 下，A 账号被限速不得连带影响 B 账号（key 含用户名）。"""
+def test_login_rate_limit_is_per_ip_not_per_username(client, monkeypatch):
+    """S-04: 限速按 IP 计数；攻击者无法用自己的 IP 定向锁死他人账号。"""
     import main as main_module
 
+    monkeypatch.setenv("TRUST_PROXY_HEADERS", "true")
     limiter = main_module.login_limiter
     victim, bystander = "s04_nat_victim", "s04_nat_bystander"
     password = "AdminPass123"
@@ -562,21 +561,47 @@ def test_login_rate_limit_is_per_username_not_per_ip(client, monkeypatch):
         client.post("/api/auth/register", json={"username": name, "password": password})
 
     monkeypatch.setattr(limiter, "max_attempts", 3)
-    victim_key = f"testclient:{victim}"
-    bystander_key = f"testclient:{bystander}"
-    limiter.reset(victim_key)
-    limiter.reset(bystander_key)
+    attacker_ip = "203.0.113.50"
+    victim_ip = "198.51.100.20"
+    limiter.reset(attacker_ip)
+    limiter.reset(victim_ip)
 
     try:
         for _ in range(3):
-            client.post("/api/auth/login", json={"username": victim, "password": "WrongPass123"})
-        assert client.post("/api/auth/login", json={"username": victim, "password": password}).status_code == 429
+            client.post(
+                "/api/auth/login",
+                json={"username": victim, "password": "WrongPass123"},
+                headers={"X-Forwarded-For": attacker_ip},
+            )
+        assert (
+            client.post(
+                "/api/auth/login",
+                json={"username": victim, "password": password},
+                headers={"X-Forwarded-For": attacker_ip},
+            ).status_code
+            == 429
+        )
 
-        other = client.post("/api/auth/login", json={"username": bystander, "password": password})
-        assert other.status_code == 200, f"同一 IP 的其他用户不应被限速: {other.text}"
+        # 同一出口 IP 的账号共用该 IP 额度（按 IP 计数的固有代价），但用户名不再单独开洞
+        assert (
+            client.post(
+                "/api/auth/login",
+                json={"username": bystander, "password": password},
+                headers={"X-Forwarded-For": attacker_ip},
+            ).status_code
+            == 429
+        )
+
+        # 受害者从自己的 IP 登录，不受攻击者 IP 计数影响 → 无法被定向锁死
+        own = client.post(
+            "/api/auth/login",
+            json={"username": victim, "password": password},
+            headers={"X-Forwarded-For": victim_ip},
+        )
+        assert own.status_code == 200, f"其他 IP 不应被攻击者的计数影响: {own.text}"
     finally:
-        limiter.reset(victim_key)
-        limiter.reset(bystander_key)
+        limiter.reset(attacker_ip)
+        limiter.reset(victim_ip)
 
 
 def test_s15_cross_site_origin_post_is_rejected(client, monkeypatch):

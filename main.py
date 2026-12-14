@@ -768,6 +768,10 @@ def get_client_ip(request: Request) -> str:
     反向代理（如 nginx 的 ``$proxy_add_x_forwarded_for``）会把真实地址追加在
     ``X-Forwarded-For`` 末尾，左侧全部是客户端可伪造的内容。取最左等于让攻击者
     每次请求换一个 IP，从而绕过登录限速与 IP 滥用检测。
+
+    该实现只支持**单层可信代理**：若链路存在多级代理，最右一跳会变成最后一级
+    代理的地址而非真实客户端地址；此时必须让最外层代理「覆盖写入」
+    ``X-Forwarded-For``（而不是追加），否则限速与滥用检测会按代理地址聚合。
     """
     if _parse_bool(os.getenv("TRUST_PROXY_HEADERS")) is True:
         forwarded = request.headers.get("X-Forwarded-For") or ""
@@ -1301,9 +1305,11 @@ async def login_api(user_data: dict, request: Request):
         if not username or not password:
             raise HTTPException(status_code=400, detail="用户名和密码不能为空")
 
-        # 服务端登录限速：key 带用户名，避免同一 NAT 出口下的其他用户被连带限速。
+        # 服务端登录限速：按客户端 IP 计数（登录成功清零）。
+        # 不能把用户名拼进 key：攻击者可以用受害者的用户名反复失败来给
+        # 「攻击者IP:受害者用户名」刷满额度，定向锁死他人账号。
         # 位置在凭据校验之前 —— 超限响应与「用户是否存在」无关，不构成账号枚举通道。
-        rate_limit_key = f"{client_ip or 'unknown'}:{username}"
+        rate_limit_key = client_ip or "unknown"
         allowed, retry_after = login_limiter.allow(rate_limit_key)
         if not allowed:
             logger.warning(f"登录尝试过于频繁，已限速: ip={client_ip or 'unknown'}")
@@ -1319,7 +1325,7 @@ async def login_api(user_data: dict, request: Request):
         if not user:
             raise HTTPException(status_code=401, detail="用户名或密码错误")
 
-        # 登录成功清零该 (IP, 用户名) 的失败计数
+        # 登录成功清零该 IP 的失败计数
         login_limiter.reset(rate_limit_key)
 
         response = JSONResponse(

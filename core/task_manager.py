@@ -1299,20 +1299,12 @@ class TaskManager:
             # 全部页面失败时不能算完成：原实现无条件写 COMPLETED，既掩盖了
             # 真实终态，又因 _refund_task_quota 对 COMPLETED 任务直接跳过返还，
             # 让用户为「一页有效结果都没有」的 PDF 全额付费。
-            # 仅在此处收紧终态，部分成功仍按 COMPLETED 处理。
+            # 也不能返回 {"status": "failed"}：worker 只按「无异常」判定成功，
+            # 会再次 task_done(success=True) 把终态覆盖回 COMPLETED。
+            # 这里直接抛错，交给 _process_task 的既有异常路径统一落 FAILED 并退款。
+            # ValueError 被 error_handler 归为 BUSINESS_ERROR，不会触发整单重试。
             if int(result_summary.get("successful_pages") or 0) == 0:
-                log.error(f"PDF 所有页面处理失败，任务标记为 FAILED {task_item.task_id}")
-                try:
-                    await task_model.update_task_status(
-                        task_item.task_id,
-                        TaskStatus.FAILED,
-                        error_message="PDF 所有页面处理失败，未生成任何有效结果",
-                    )
-                except Exception as update_error:
-                    log.error(f"更新PDF任务状态为失败失败 {task_item.task_id}: {update_error}")
-                failed_task = await task_model.get_task(task_item.task_id)
-                await self._refund_task_quota(failed_task)
-                return {**result_summary, "status": "failed"}
+                raise ValueError("PDF 所有页面处理失败，未生成任何有效结果")
 
             # 4. 更新任务状态为完成
             processing_time = time.time() - start_time
@@ -1901,7 +1893,8 @@ class TaskManager:
         PDF 主路径 ``PageProcessor.process_pdf_from_file`` 只写 ``page_results``，
         从不回写 ``tasks.processed_pages``；若退款直接读 ``processed_pages``，
         取消/失败时会把已经处理过的页也退掉（超额退款）。这里以页结果为准：
-        ``status in ("completed", "failed")`` 表示该页已经消耗过 OCR 额度。
+        只有 ``status == "completed"`` 才算消耗过 OCR 额度；``failed`` 页没有
+        产出任何有效结果，必须退款（全部失败时即整单退 ``total_pages``）。
         查询失败时回退到 ``processed_pages``，宁可少退也不超额退款。
         """
         task_id = str(task.get("id") or task.get("task_id") or "")
@@ -1913,7 +1906,7 @@ class TaskManager:
         except Exception as exc:
             logger.warning(f"统计任务已处理页数失败 {task_id}: {exc}")
             return fallback
-        return sum(1 for page in page_results if page.get("status") in ("completed", "failed"))
+        return sum(1 for page in page_results if page.get("status") == "completed")
 
     async def _refund_task_quota(self, task: dict[str, Any] | None):
         async with self._quota_refund_lock:

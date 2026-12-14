@@ -27,10 +27,15 @@ services:
       # 并发和重试配置
       - CONCURRENCY=${CONCURRENCY:-5}
       - MAX_RETRIES=${MAX_RETRIES:-5}
+      - IMAGE_CONCURRENCY=${IMAGE_CONCURRENCY:-2}
+      - PDF_CONCURRENCY=${PDF_CONCURRENCY:-2}
 
       # PDF处理优化配置
       - PDF_DPI=${PDF_DPI:-200}
       - BATCH_SIZE=${BATCH_SIZE:-8}
+
+      # 图片压缩配置
+      - IMAGE_COMPRESSION_RATIO=${IMAGE_COMPRESSION_RATIO:-0.2}
 
       # 文件大小限制配置 (单位: MB)
       - MAX_IMAGE_SIZE_MB=${MAX_IMAGE_SIZE_MB:-50}
@@ -45,6 +50,29 @@ services:
       - FAVICON_URL=${FAVICON_URL:-/static/favicon.ico}
       - TITLE=${TITLE:-智能图文识别服务}
       - BACK_URL=${BACK_URL:-}
+
+      # Cloudflare Turnstile 人机验证（代码默认关闭）
+      - TURNSTILE_ENABLED=${TURNSTILE_ENABLED:-false}
+      - TURNSTILE_SITE_KEY=${TURNSTILE_SITE_KEY:-}
+      - TURNSTILE_SECRET_KEY=${TURNSTILE_SECRET_KEY:-}
+
+      # 登录接口服务端限速（按客户端 IP 计数，登录成功清零）
+      - LOGIN_RATE_LIMIT_ENABLED=${LOGIN_RATE_LIMIT_ENABLED:-true}
+      - LOGIN_RATE_LIMIT_MAX=${LOGIN_RATE_LIMIT_MAX:-10}
+      - LOGIN_RATE_LIMIT_WINDOW=${LOGIN_RATE_LIMIT_WINDOW:-60}
+
+      # IP 滥用检测（代码默认关闭，避免共享出口误伤）
+      - IP_ABUSE_DETECTION_ENABLED=${IP_ABUSE_DETECTION_ENABLED:-false}
+      - IP_ABUSE_ACCOUNTS_THRESHOLD=${IP_ABUSE_ACCOUNTS_THRESHOLD:-3}
+      - IP_ABUSE_DAYS_WINDOW=${IP_ABUSE_DAYS_WINDOW:-7}
+
+      # 超时配置（秒）
+      - API_TIMEOUT=${API_TIMEOUT:-300}
+      - API_REQUEST_TIMEOUT=${API_REQUEST_TIMEOUT:-300}
+      - FRONTEND_POLL_TIMEOUT=${FRONTEND_POLL_TIMEOUT:-300}
+
+      # WebSocket 连接数上限
+      - WS_MAX_CONNECTIONS=${WS_MAX_CONNECTIONS:-500}
 
       # 数据库路径配置
       - DATABASE_PATH=/app/data/tasks.db

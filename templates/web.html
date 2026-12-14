@@ -892,6 +892,29 @@
     // WebSocket 连接管理
     let ws = null;
     let wsReconnectTimer = null;
+    let wsReconnectAttempt = 0;
+    let wsPageUnloading = false;
+
+    function clearWsReconnectTimer() {
+      if (wsReconnectTimer) {
+        clearTimeout(wsReconnectTimer);
+        wsReconnectTimer = null;
+      }
+    }
+
+    // 指数退避重连：1s、2s、4s…… 封顶 60s
+    function scheduleWsReconnect() {
+      if (wsPageUnloading || wsReconnectTimer) {
+        return;
+      }
+      const delay = Math.min(1000 * Math.pow(2, wsReconnectAttempt), 60000);
+      wsReconnectAttempt += 1;
+      console.log(`WebSocket ${delay / 1000}秒后尝试重连...`);
+      wsReconnectTimer = setTimeout(() => {
+        wsReconnectTimer = null;
+        connectWebSocket();
+      }, delay);
+    }
 
     // 连接 WebSocket
     function connectWebSocket() {
@@ -908,11 +931,8 @@
 
         ws.onopen = () => {
           console.log('WebSocket 已连接');
-          // 清除重连定时器
-          if (wsReconnectTimer) {
-            clearTimeout(wsReconnectTimer);
-            wsReconnectTimer = null;
-          }
+          wsReconnectAttempt = 0;
+          clearWsReconnectTimer();
         };
 
         ws.onmessage = (event) => {
@@ -928,16 +948,31 @@
           console.error('WebSocket 错误:', error);
         };
 
-        ws.onclose = () => {
-          console.log('WebSocket 已断开，5秒后尝试重连...');
+        ws.onclose = (event) => {
           ws = null;
-          // 5秒后自动重连
-          wsReconnectTimer = setTimeout(connectWebSocket, 5000);
+          // 4401：服务端在握手阶段判定未登录，重连也不会成功，直接回登录页
+          if (event.code === 4401) {
+            console.log('WebSocket 认证失效，跳转登录页');
+            wsPageUnloading = true;
+            clearWsReconnectTimer();
+            window.location.href = '/login';
+            return;
+          }
+          // 1008（频率超限）/ 1009（消息过大）/ 1013（容量已满）：重连只会加剧问题
+          if (event.code === 1008 || event.code === 1009 || event.code === 1013) {
+            console.log(`WebSocket 被服务端关闭(code=${event.code})，不再重连`);
+            clearWsReconnectTimer();
+            return;
+          }
+          if (wsPageUnloading) {
+            return;
+          }
+          console.log(`WebSocket 已断开(code=${event.code})`);
+          scheduleWsReconnect();
         };
       } catch (err) {
         console.error('WebSocket 连接失败:', err);
-        // 5秒后重试
-        wsReconnectTimer = setTimeout(connectWebSocket, 5000);
+        scheduleWsReconnect();
       }
     }
 
@@ -1130,6 +1165,8 @@
 
     // 页面卸载（含进入往返缓存）时彻底清理定时器
     window.addEventListener('pagehide', () => {
+      wsPageUnloading = true;
+      clearWsReconnectTimer();
       refreshTimersInitialized = false;
       stopRefreshTimers();
     });

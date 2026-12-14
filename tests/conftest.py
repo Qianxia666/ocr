@@ -24,14 +24,15 @@ os.environ.setdefault("SESSION_COOKIE_SECURE", "false")
 
 @pytest.fixture(autouse=True)
 def _fresh_register_limiter():
-    """每个用例换一个全新的注册限速器。
+    """每个用例换一个全新的注册/登录限速器。
 
-    注册限速按客户端 IP 计数，而所有用例都来自同一个 ``testclient`` IP：
-    共用进程内单例会让前序用例的注册次数累加到后面的用例上（明明只有一两次
-    注册却收到 429）。按用例重置后，「注册次数超限 → 429」只在单个用例内部生效。
+    注册与登录限速都按客户端 IP 计数，而所有用例都来自同一个 ``testclient`` IP：
+    共用进程内单例会让前序用例的尝试次数累加到后面的用例上（明明只有一两次
+    注册/登录却收到 429）。按用例重置后，限速只在单个用例内部生效。
     """
     import main as main_module
     from core.rate_limit import SlidingWindowLimiter
 
     main_module.register_limiter = SlidingWindowLimiter(max_attempts=5, window_seconds=600)
+    main_module.login_limiter = SlidingWindowLimiter(max_attempts=10, window_seconds=60)
     yield

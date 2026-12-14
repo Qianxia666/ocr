@@ -115,6 +115,9 @@ def register_task_advanced_routes(
     """Register advanced task APIs including batch, export and admin task management."""
 
     router = APIRouter()
+    # 与路由注册一致的前缀：带 PASSWORD 部署时响应里的 URL 也必须指向同一路径，
+    # 否则前端按 url 回连会 404。与 task_basic_routes.py 保持一致。
+    url_prefix = f"/{password}" if password else ""
 
     # 三个守卫与 basic 路由共用一套实现（文案/状态码统一），见 core/routes/_common.py
     (
@@ -290,10 +293,10 @@ def register_task_advanced_routes(
                     "message": "图片任务已提交",
                     "estimated_time": 30,
                     "endpoints": {
-                        "status": f"/api/tasks/{task_id}",
-                        "result": f"/api/tasks/{task_id}/result",
-                        "cancel": f"/api/tasks/{task_id}",
-                        "websocket": "/ws",
+                        "status": f"{url_prefix}/api/tasks/{task_id}",
+                        "result": f"{url_prefix}/api/tasks/{task_id}/result",
+                        "cancel": f"{url_prefix}/api/tasks/{task_id}",
+                        "websocket": f"{url_prefix}/ws",
                     },
                 }
             )
@@ -377,10 +380,10 @@ def register_task_advanced_routes(
                     "file_size_mb": f"{file_size_mb:.2f}",
                     "estimated_time": page_count * 3,
                     "endpoints": {
-                        "status": f"/api/tasks/{task_id}",
-                        "result": f"/api/tasks/{task_id}/result",
-                        "cancel": f"/api/tasks/{task_id}",
-                        "websocket": "/ws",
+                        "status": f"{url_prefix}/api/tasks/{task_id}",
+                        "result": f"{url_prefix}/api/tasks/{task_id}/result",
+                        "cancel": f"{url_prefix}/api/tasks/{task_id}",
+                        "websocket": f"{url_prefix}/ws",
                     },
                 }
             )
@@ -538,7 +541,10 @@ def register_task_advanced_routes(
                     "failed_files": failed_files,
                     "total_tasks": len(submitted_tasks),
                     "total_estimated_time": total_estimated_time,
-                    "endpoints": {"batch_status": "/api/tasks/batch/status", "websocket": "/ws"},
+                    "endpoints": {
+                        "batch_status": f"{url_prefix}/api/tasks/batch/status",
+                        "websocket": f"{url_prefix}/ws",
+                    },
                 }
             )
         except HTTPException:
