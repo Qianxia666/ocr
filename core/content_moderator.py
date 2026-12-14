@@ -275,9 +275,9 @@ class ContentModerator:
                 raise Exception(f"审查API返回错误 {response.status}: {error_text}")
 
         except TimeoutError as exc:
-            raise Exception("å®¡æ¥APIè°ç¨è¶æ¶") from exc
+            raise Exception("审查API调用超时") from exc
         except Exception as e:
-            raise Exception(f"å®¡æ¥APIè°ç¨å¤±è´¥: {e}") from e
+            raise Exception(f"审查API调用失败: {e}") from e
 
     def _parse_ai_response(self, ai_response: str, task_id: str) -> dict[str, Any]:
         """解析AI审查响应"""

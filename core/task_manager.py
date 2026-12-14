@@ -534,7 +534,7 @@ class TaskManager:
             total_pages = await asyncio.to_thread(self._get_pdf_page_count_sync, file_data)
         except Exception as e:
             logger.error(f"PDF文件解析失败: {e}")
-            raise Exception("æä»¶æ ¼å¼éè¯¯ææå") from e
+            raise Exception("文件格式错误或损坏") from e
 
         task_id = str(uuid.uuid4())
 
@@ -1296,6 +1296,24 @@ class TaskManager:
 
             log.info(f"分页处理结果摘要: {result_summary}")
 
+            # 全部页面失败时不能算完成：原实现无条件写 COMPLETED，既掩盖了
+            # 真实终态，又因 _refund_task_quota 对 COMPLETED 任务直接跳过返还，
+            # 让用户为「一页有效结果都没有」的 PDF 全额付费。
+            # 仅在此处收紧终态，部分成功仍按 COMPLETED 处理。
+            if int(result_summary.get("successful_pages") or 0) == 0:
+                log.error(f"PDF 所有页面处理失败，任务标记为 FAILED {task_item.task_id}")
+                try:
+                    await task_model.update_task_status(
+                        task_item.task_id,
+                        TaskStatus.FAILED,
+                        error_message="PDF 所有页面处理失败，未生成任何有效结果",
+                    )
+                except Exception as update_error:
+                    log.error(f"更新PDF任务状态为失败失败 {task_item.task_id}: {update_error}")
+                failed_task = await task_model.get_task(task_item.task_id)
+                await self._refund_task_quota(failed_task)
+                return {**result_summary, "status": "failed"}
+
             # 4. 更新任务状态为完成
             processing_time = time.time() - start_time
             log.info(f"更新PDF任务状态为完成 {task_item.task_id}...")
@@ -1877,6 +1895,26 @@ class TaskManager:
             raise
         return parsed_content
 
+    async def _count_processed_pages(self, task: dict[str, Any]) -> int:
+        """统计已处理（进入终态）的页数，供配额返还计算使用。
+
+        PDF 主路径 ``PageProcessor.process_pdf_from_file`` 只写 ``page_results``，
+        从不回写 ``tasks.processed_pages``；若退款直接读 ``processed_pages``，
+        取消/失败时会把已经处理过的页也退掉（超额退款）。这里以页结果为准：
+        ``status in ("completed", "failed")`` 表示该页已经消耗过 OCR 额度。
+        查询失败时回退到 ``processed_pages``，宁可少退也不超额退款。
+        """
+        task_id = str(task.get("id") or task.get("task_id") or "")
+        fallback = task.get("processed_pages") or 0
+        if not task_id:
+            return fallback
+        try:
+            page_results = await page_result_model.get_task_page_results(task_id)
+        except Exception as exc:
+            logger.warning(f"统计任务已处理页数失败 {task_id}: {exc}")
+            return fallback
+        return sum(1 for page in page_results if page.get("status") in ("completed", "failed"))
+
     async def _refund_task_quota(self, task: dict[str, Any] | None):
         async with self._quota_refund_lock:
             await self._refund_task_quota_locked(task)
@@ -1904,7 +1942,7 @@ class TaskManager:
             pages_to_refund = 1
         elif task_type_value == TaskType.PDF_OCR.value:
             total_pages = task.get("total_pages") or 0
-            processed_pages = task.get("processed_pages") or 0
+            processed_pages = await self._count_processed_pages(task)
             if total_pages:
                 pages_to_refund = max(total_pages - processed_pages, 0)
 

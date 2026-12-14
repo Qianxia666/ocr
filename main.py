@@ -24,7 +24,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from core.image_utils import build_image_data_url
 from core.log_redaction import redact_for_log
-from core.rate_limit import login_limiter
+from core.rate_limit import SlidingWindowLimiter, login_limiter
 from core.routes.system_routes import register_system_routes
 from core.routes.task_advanced_routes import register_task_advanced_routes
 from core.routes.task_basic_routes import register_task_basic_routes
@@ -56,6 +56,11 @@ logging.basicConfig(
     handlers=[logging.StreamHandler(sys.stdout)],
 )
 logger = logging.getLogger(__name__)
+
+# 注册限速单例：注册接口没有登录态，也没有「用户名已存在」这一稳定维度（攻击者
+# 每次都能换用户名），因此只能按客户端 IP 计数。5 次 / 10 分钟与登录限速同构，
+# 超限回 429 + Retry-After。
+register_limiter = SlidingWindowLimiter(max_attempts=5, window_seconds=600)
 
 
 def _raise_internal_error(
@@ -1201,10 +1206,21 @@ async def register_api(user_data: dict, request: Request):
         turnstile_token = _require_string(user_data.get("turnstile_token", ""), "Turnstile令牌").strip()
 
         # 验证 Turnstile
-        client_ip = request.client.host if request.client else None
+        client_ip = get_client_ip(request)
         is_valid, message = await verify_turnstile_token(turnstile_token, client_ip)
         if not is_valid:
             raise HTTPException(status_code=400, detail=message)
+
+        # 服务端注册限速：注册无会话也无固定用户名维度，只能按 IP 计数。
+        # 位置在创建用户之前 —— 超限响应与「用户名是否已存在」无关，不构成账号枚举通道。
+        allowed, retry_after = register_limiter.allow(client_ip)
+        if not allowed:
+            logger.warning(f"注册尝试过于频繁，已限速: ip={client_ip}")
+            raise HTTPException(
+                status_code=429,
+                detail="注册尝试过于频繁，请稍后再试",
+                headers={"Retry-After": str(retry_after)},
+            )
 
         # 验证必填字段
         if not username or not password:
@@ -1277,7 +1293,7 @@ async def login_api(user_data: dict, request: Request):
         turnstile_token = _require_string(user_data.get("turnstile_token", ""), "Turnstile令牌").strip()
 
         # 验证 Turnstile
-        client_ip = request.client.host if request.client else None
+        client_ip = get_client_ip(request)
         is_valid, message = await verify_turnstile_token(turnstile_token, client_ip)
         if not is_valid:
             raise HTTPException(status_code=400, detail=message)

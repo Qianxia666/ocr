@@ -30,6 +30,9 @@ def register_task_basic_routes(
     """Register synchronous/basic task APIs."""
 
     router = APIRouter()
+    # 与路由注册一致的前缀：带 PASSWORD 部署时响应里的 URL 也必须指向同一路径，
+    # 否则前端按 url 回连会 404。
+    url_prefix = f"/{password}" if password else ""
 
     # 三个守卫与 advanced 路由共用一套实现（文案/状态码统一），见 core/routes/_common.py
     (
@@ -94,9 +97,9 @@ def register_task_basic_routes(
                     "task_id": task_id,
                     "message": "task submitted",
                     "estimated_time": 30,
-                    "websocket_url": f"/ws?client_id=sync_{task_id}",
-                    "status_url": f"/api/tasks/{task_id}",
-                    "result_url": f"/api/tasks/{task_id}/result",
+                    "websocket_url": f"{url_prefix}/ws?client_id=sync_{task_id}",
+                    "status_url": f"{url_prefix}/api/tasks/{task_id}",
+                    "result_url": f"{url_prefix}/api/tasks/{task_id}/result",
                 }
             )
         except HTTPException:
@@ -188,9 +191,9 @@ def register_task_basic_routes(
                     "total_pages": page_count,
                     "file_size_mb": f"{file_size_mb:.2f}",
                     "estimated_time": page_count * 3,
-                    "websocket_url": f"/ws?client_id=sync_{task_id}",
-                    "status_url": f"/api/tasks/{task_id}",
-                    "result_url": f"/api/tasks/{task_id}/result",
+                    "websocket_url": f"{url_prefix}/ws?client_id=sync_{task_id}",
+                    "status_url": f"{url_prefix}/api/tasks/{task_id}",
+                    "result_url": f"{url_prefix}/api/tasks/{task_id}/result",
                 }
             )
         except HTTPException:
@@ -218,6 +221,10 @@ def register_task_basic_routes(
         if not file:
             raise HTTPException(status_code=400, detail="file missing")
         user = await auth_manager.require_user(request)
+
+        # 与 /process/image 一致：先拦非图片，避免把任意文件写盘并计入一次 OCR 任务
+        if not file.content_type or not file.content_type.startswith("image/"):
+            raise HTTPException(status_code=400, detail="不支持的文件类型，请上传图片文件")
 
         tmp_file_path = None
         task_submitted = False

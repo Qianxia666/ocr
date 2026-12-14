@@ -502,7 +502,7 @@
             ? '<div class="doc-wait"><span class="doc-wait-label">正在读取结果…</span></div>'
             : `<div class="doc-wait">
                  <span class="doc-wait-label">${status.text}</span>
-                 <span class="doc-bar"><i style="width:${Math.round((task.progress || 0) * 100)}%"></i></span>
+                 <span class="doc-bar"><i style="width:${Math.min(100, Math.round(task.progress || 0))}%"></i></span>
                  <span class="doc-wait-meta">${task.processed_pages || 0} / ${task.total_pages || 1} 页</span>
                </div>`}
         </div>

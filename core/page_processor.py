@@ -923,7 +923,7 @@ async def init_page_processor(runtime_config, api_config: dict[str, Any]):
             logger.error(f"页面处理器缺少必要方法: {missing_methods}")
             raise Exception(f"页面处理器缺少必要方法: {missing_methods}")
 
-        logger.info("é¡µé¢å¤çå¨åå»ºæåï¼åå«ææå¿è¦æ¹æ³")
+        logger.info("页面处理器创建成功，包含所有必要方法")
 
         # 5. 验证页面处理器功能
         if not await _validate_page_processor():

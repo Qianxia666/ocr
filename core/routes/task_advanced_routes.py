@@ -634,10 +634,9 @@ def register_task_advanced_routes(
             # _require_task_access 也会访问数据库（get_task_info），必须放进 try，
             # 否则 sqlite 异常会绕过统一 500 处理（无 X-Error-Code、无上下文日志）。
             await _require_task_access(request, task_id)
+            # 任务存在即可返回：尚未产生页结果（排队中/刚开始）不是 404，
+            # 调用方应拿到「0 页」而不是「任务不存在」。
             pages = await task_manager.get_task_pages(task_id)
-            if not pages:
-                # task_info 已在上面校验非空，这里只需判断是否真的没有页面结果
-                raise HTTPException(status_code=404, detail="任务不存在")
 
             # S-12：页面级内部异常文本只进日志
             safe_pages = [
