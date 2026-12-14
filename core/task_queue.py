@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from models.database import TaskStatus, TaskType, page_result_model, task_model
+from models.database import TaskStatus, TaskType, page_batch_model, page_result_model, task_model
 
 logger = logging.getLogger(__name__)
 
@@ -452,6 +452,9 @@ class TaskQueue:
                 # 处理中被取消的任务没有逐页收尾的入口：不补这一步，页面会
                 # 永远停在 processing/pending，任务详情的页统计持续失真。
                 await page_result_model.cancel_unfinished_pages(task_id, error_message)
+                # 批次同理：取消发生在批次 gather 期间时 CancelledError 不会
+                # 进入 _process_batch 的 except Exception，批次也会停在 processing。
+                await page_batch_model.cancel_unfinished_batches(task_id)
 
             if result_summary:
                 await task_model.update_task_result_summary(task_id, result_summary)
@@ -655,6 +658,10 @@ class TaskQueue:
                     await task_model.update_task_status(
                         task_id, TaskStatus.FAILED, error_message="程序异常终止，任务已取消"
                     )
+                    # 与运行期取消一致：进程被杀时页面/批次仍停在 processing，
+                    # 已结束任务的详情会一直显示「处理中」。
+                    await page_result_model.cancel_unfinished_pages(task_id, "程序异常终止，任务已取消")
+                    await page_batch_model.cancel_unfinished_batches(task_id)
                     logger.info(f"标记异常终止任务为失败: {task_id}")
                     restored_count += 1
                     if on_abandoned:
@@ -674,6 +681,8 @@ class TaskQueue:
                     await task_model.update_task_status(
                         task_id, TaskStatus.FAILED, error_message="程序重启后源文件已清理，任务无法继续"
                     )
+                    await page_result_model.cancel_unfinished_pages(task_id, "程序重启后源文件已清理，任务无法继续")
+                    await page_batch_model.cancel_unfinished_batches(task_id)
                     logger.info(f"标记pending任务为失败: {task_id}")
                     restored_count += 1
                     if on_abandoned:
@@ -724,6 +733,10 @@ class WorkerPool:
 
         self._workers: dict[str, asyncio.Task] = {}
         self._worker_stats: dict[str, dict[str, Any]] = {}
+        # worker 编号必须单调递增：缩容会留下编号较大的 worker，若扩容仍按
+        # 「当前数量 .. 目标数量」生成 worker-N，就会与存活 worker 重名，
+        # _start_worker 静默早退，池永远停在缩容后的并发。
+        self._worker_seq = 0
         self._active_tasks: dict[str, asyncio.Task] = {}
         self._cancellation_reasons: dict[str, str] = {}
         self._running = False
@@ -760,8 +773,8 @@ class WorkerPool:
         self._running = True
         self._desired_workers = self.min_workers
 
-        for i in range(self.min_workers):
-            await self._start_worker(f"worker-{i}")
+        for _ in range(self.min_workers):
+            await self._start_worker(self._next_worker_id())
 
         self._log("info", f"started with {self.min_workers} worker(s)")
 
@@ -779,6 +792,14 @@ class WorkerPool:
             await self._stop_worker(worker_id)
 
         self._log("info", "worker pool stopped")
+
+    def _next_worker_id(self) -> str:
+        """Return an unused worker id, never reusing a retired worker's number."""
+        while f"worker-{self._worker_seq}" in self._workers:
+            self._worker_seq += 1
+        worker_id = f"worker-{self._worker_seq}"
+        self._worker_seq += 1
+        return worker_id
 
     async def _start_worker(self, worker_id: str):
         """Spawn worker task"""
@@ -993,8 +1014,16 @@ class WorkerPool:
 
         try:
             if target_count > current_count:
-                for i in range(current_count, target_count):
-                    await self._start_worker(f"worker-{i}")
+                for _ in range(target_count - current_count):
+                    await self._start_worker(self._next_worker_id())
+                async with self._lock:
+                    actual_count = len(self._workers)
+                if actual_count < target_count:
+                    self._log(
+                        "warning",
+                        f"scaled up only to {actual_count} worker(s), target {target_count}",
+                    )
+                    return False
                 self._log("info", f"scaled up to {target_count} worker(s)")
             else:
                 self._log(

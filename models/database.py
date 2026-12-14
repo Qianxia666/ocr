@@ -1252,6 +1252,32 @@ class PageBatchModel:
             logger.error(f"创建批次失败 {batch_id}: {e}")
             return False
 
+    async def cancel_unfinished_batches(self, task_id: str) -> bool:
+        """把任务里尚未落终态的批次一次性置为 cancelled。
+
+        取消发生在批次 ``asyncio.gather`` 期间时，``CancelledError`` 是
+        ``BaseException``，不会进入 ``_process_batch`` 的 ``except Exception``，
+        批次行会永久停在 processing；重启恢复把任务标为 FAILED 时同样如此。
+        这里与 ``cancel_unfinished_pages`` 对称收尾，已完成/失败/已取消的批次不动。
+        """
+        try:
+            now = datetime.now(UTC).isoformat()
+            async with self.db_manager.get_connection() as db:
+                await db.execute(
+                    """
+                    UPDATE page_batches
+                    SET status = 'cancelled',
+                        completed_at = ?
+                    WHERE task_id = ? AND status NOT IN ('completed', 'failed', 'cancelled')
+                    """,
+                    (now, task_id),
+                )
+                await db.commit()
+                return True
+        except Exception as e:
+            logger.error(f"取消任务未完成批次失败 {task_id}: {e}")
+            return False
+
     async def update_batch_status(
         self,
         batch_id: str,
