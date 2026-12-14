@@ -114,6 +114,36 @@ def test_pdf_fallback_without_websocket_returns_summary(monkeypatch):
     assert TaskStatus.FAILED.value not in states
 
 
+def test_pdf_fallback_all_pages_failed_raises_and_marks_failed(monkeypatch):
+    """备用路径全部页面失败时不得落 COMPLETED，否则整单不退配额。"""
+    fake_model = _FakeTaskModel()
+    manager = _new_manager(monkeypatch, fake_model)
+
+    async def _open(_task_item):
+        return object()
+
+    async def _close(_pdf_document):
+        return None
+
+    async def _batch(_task_id, _pdf_document, page_numbers, _semaphore):
+        return [{"success": False, "error": "upstream", "processing_time": 0} for _ in page_numbers]
+
+    manager._open_task_pdf_document = _open
+    manager._close_task_pdf_document = _close
+    manager._process_page_batch_fallback = _batch
+
+    try:
+        asyncio.run(manager._process_pdf_fallback(_pdf_task()))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("全部页面失败时必须抛错，交由统一异常路径落 FAILED 并退款")
+
+    states = fake_model.states()
+    assert TaskStatus.FAILED.value in states
+    assert TaskStatus.COMPLETED.value not in states
+
+
 # --------------------------------------------------------------------------
 # P1-B
 # --------------------------------------------------------------------------

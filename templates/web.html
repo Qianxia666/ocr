@@ -916,6 +916,25 @@
       }, delay);
     }
 
+    // 握手被拒（服务端在 accept() 前 close）在浏览器里只会表现为 1006：
+    // 探测一次会话，已失效则回登录页，否则按退避重连。
+    function probeSessionThenReconnect() {
+      const backurl = "{{ backurl }}";
+      const baseUrl = backurl || (window.location.origin + window.location.pathname.replace(/\/$/, ''));
+      fetch(`${baseUrl}/api/user/current`, { credentials: 'same-origin' })
+        .then((response) => {
+          if (response.status === 401) {
+            console.log('WebSocket 认证失效，跳转登录页');
+            wsPageUnloading = true;
+            clearWsReconnectTimer();
+            window.location.href = '/login';
+            return;
+          }
+          scheduleWsReconnect();
+        })
+        .catch(() => scheduleWsReconnect());
+    }
+
     // 连接 WebSocket
     function connectWebSocket() {
       try {
@@ -968,6 +987,10 @@
             return;
           }
           console.log(`WebSocket 已断开(code=${event.code})`);
+          if (event.code === 1006) {
+            probeSessionThenReconnect();
+            return;
+          }
           scheduleWsReconnect();
         };
       } catch (err) {
@@ -1169,6 +1192,20 @@
       clearWsReconnectTimer();
       refreshTimersInitialized = false;
       stopRefreshTimers();
+    });
+
+    // 从往返缓存（bfcache）恢复时 load 不会再次触发：复位卸载标志并重连/恢复轮询，
+    // 否则 wsPageUnloading 永久为真、refreshTimersInitialized 永久为假，页面不再更新。
+    window.addEventListener('pageshow', (event) => {
+      if (!event.persisted) {
+        return;
+      }
+      wsPageUnloading = false;
+      wsReconnectAttempt = 0;
+      refreshTimersInitialized = true;
+      connectWebSocket();
+      startRefreshTimers();
+      loadTasks();
     });
 
     // 页面加载时自动加载任务列表和用户信息

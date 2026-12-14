@@ -59,6 +59,7 @@ def _calculate_page_statistics(pages: list[dict[str, Any]]) -> dict[str, Any]:
         "total_pages": len(pages),
         "completed_pages": 0,
         "failed_pages": 0,
+        "cancelled_pages": 0,
         "pending_pages": 0,
         "processing_pages": 0,
         "average_processing_time": 0,
@@ -84,6 +85,8 @@ def _calculate_page_statistics(pages: list[dict[str, Any]]) -> dict[str, Any]:
             stats["failed_pages"] += 1
         elif status == "processing":
             stats["processing_pages"] += 1
+        elif status == "cancelled":
+            stats["cancelled_pages"] += 1
         else:
             stats["pending_pages"] += 1
 

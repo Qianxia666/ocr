@@ -280,7 +280,7 @@ class SystemIntegration:
                         # 其他异常：由 error_handler 决定是否重试；
                         # should_retry 为假或已到末次尝试时立即抛出**原始异常**。
                         if not is_last_attempt:
-                            recovery_result = await self.error_handler.handle_error(e, task_id, recovery_strategy)
+                            recovery_result = await self.error_handler.handle_error(e, task_id=task_id)
                             if recovery_result.should_retry:
                                 logger.info(
                                     "task %s scheduled for retry attempt %s/%s",
@@ -534,7 +534,7 @@ class SystemIntegration:
         """澶勭悊瓒呮椂閿欒"""
         try:
             # 记录超时事件
-            await self.error_handler.handle_error(TimeoutError(error_msg), task_id, "auto")
+            await self.error_handler.handle_error(TimeoutError(error_msg), task_id=task_id)
 
             # 鍙戦€佽秴鏃堕敊璇€氱煡
             if self.websocket_manager:

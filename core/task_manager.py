@@ -1532,6 +1532,11 @@ class TaskManager:
                 total_time = time.time() - start_time
                 success_rate = (successful_pages / task_item.total_pages * 100) if task_item.total_pages > 0 else 0
 
+                # 与分页主路径一致：全部页面失败时不能落 COMPLETED，否则
+                # _refund_task_quota 对 COMPLETED 直接跳过，用户为零产出全额付费。
+                if successful_pages == 0:
+                    raise ValueError("PDF 所有页面处理失败，未生成任何有效结果")
+
                 # 4. 更新任务状态为完成
                 log.info(f"更新备用PDF任务状态为完成 {task_item.task_id}...")
                 await task_model.update_task_status(
