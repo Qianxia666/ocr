@@ -1630,6 +1630,25 @@ async def activate_redemption_code_api(request: Request, code: str):
         _raise_internal_error("ACTIVATE_REDEMPTION_CODE_FAILED", e, route="activate_redemption_code_api")
 
 
+@app.delete(f"/{PASSWORD}/api/admin/codes/{{code}}" if PASSWORD else "/api/admin/codes/{code}")
+async def delete_redemption_code_api(request: Request, code: str):
+    """删除兑换码(仅管理员，兑换历史保留)"""
+    try:
+        await auth_manager_instance.require_admin(request)
+
+        success = await redemption_code_model.delete_code(code)
+
+        if not success:
+            raise HTTPException(status_code=404, detail="兑换码不存在")
+
+        return JSONResponse({"status": "success", "message": f"兑换码 {code} 已删除"})
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        _raise_internal_error("DELETE_REDEMPTION_CODE_FAILED", e, route="delete_redemption_code_api")
+
+
 @app.get(f"/{PASSWORD}/api/admin/codes/history" if PASSWORD else "/api/admin/codes/history")
 async def get_redemption_history_api(request: Request):
     """获取所有兑换记录(仅管理员)"""
@@ -2555,14 +2574,17 @@ async def list_registration_tokens_api(
     page: int = Query(1, ge=1),
     page_size: int = Query(100, ge=1, le=1000),
     search: str | None = Query(None, description="搜索关键词"),
+    status: str | None = Query(None, pattern="^(unused|used|exhausted|expired)$", description="状态筛选"),
 ):
     """获取所有注册令牌列表(仅管理员)"""
     try:
         await auth_manager_instance.require_admin(request)
 
         offset = (page - 1) * page_size
-        tokens = await registration_token_model.get_all_tokens(limit=page_size, offset=offset, search=search)
-        total = await registration_token_model.count_tokens(search=search)
+        tokens = await registration_token_model.get_all_tokens(
+            limit=page_size, offset=offset, search=search, status=status
+        )
+        total = await registration_token_model.count_tokens(search=search, status=status)
 
         return JSONResponse(
             {

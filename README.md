@@ -313,7 +313,7 @@ curl -b cookies.txt -OJ "$HOST$PREFIX/api/tasks/<task_id>/export?format=md"
 - **上传处理** — 1 MiB 分块落盘，超限中断并删除临时文件；空文件直接 400；解码前按 `IMG_MAX_PIXELS` 限制像素总量。
 - **同源校验** — 对 `POST/PUT/PATCH/DELETE` 校验 `Origin`（缺失回退 `Referer`）与 `Host` 是否同源，不一致返回 403。豁免：两者都缺失的非浏览器请求、`CORS_ORIGINS` 中显式列出的来源、显式开关 `OCR_ALLOW_ORIGIN_CHECK_DISABLED`。
 - **安全响应头** — `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`、`Permissions-Policy`、CSP 仅下发 `frame-ancestors 'none'; base-uri 'self'`（模板含内联脚本，未加严 `script-src`）。
-- **登录限速** — 按 `客户端 IP + 用户名` 计数，超限返回 429 与 `Retry-After`。计数在进程内，多 worker 时实际额度约为 `MAX × worker 数`。
+- **登录限速** — 按 `客户端 IP` 计数（不拼用户名，避免攻击者用受害者用户名定向锁号），超限返回 429 与 `Retry-After`。计数在进程内，多 worker 时实际额度约为 `MAX × worker 数`。
 - **上游 SSRF 收敛** — `API_BASE_URL` 必须为 `https`、无 userinfo、主机在白名单内，且域名解析结果必须落在公网地址段；`http` 仅在 `ALLOW_HTTP_API_BASE_URL=1` 且目标为回环地址时放行。
 - **错误脱敏** — 500 响应固定为通用文案并附 `X-Error-Code`，异常原文只进服务端日志；批量接口仅回显白名单内的 4xx 文案。
 - **WebSocket** — 先鉴权再 `accept()`，未登录以 `4401` 关闭，连接数超限以 `1013` 关闭；连接与订阅均绑定用户身份。

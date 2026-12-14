@@ -1077,6 +1077,13 @@ class PageResultModel:
                     fields.append("started_at = COALESCE(started_at, ?)")
                     values.append(datetime.now(UTC).isoformat())
                     fields.append("completed_at = NULL")
+                    # 上一轮的正文/错误信息同样属于上一轮结果：整单重试把页面改回
+                    # processing 时必须清掉，否则「处理中」页面会展示旧内容。
+                    if content is None:
+                        fields.append("content = NULL")
+                        fields.append("content_length = 0")
+                    if error_message is None:
+                        fields.append("error_message = NULL")
                 elif status in ["completed", "failed", "cancelled"]:
                     fields.append("completed_at = ?")
                     values.append(datetime.now(UTC).isoformat())
@@ -1453,7 +1460,10 @@ class IPTrackingModel:
                     return settings
         except Exception as e:
             logger.error(f"获取IP滥用检测配置失败: {e}")
-            return {"enabled": True, "threshold": 3, "days": 7}
+            # 与默认配置保持一致：读不到配置时按「未启用」处理。若回落到
+            # enabled=True + 默认阈值，一次瞬时读失败就可能批量封停共享出口 IP
+            # 下的账号。
+            return {"enabled": False, "threshold": 3, "days": 7}
 
     async def update_settings(
         self, enabled: bool | None = None, threshold: int | None = None, days: int | None = None
@@ -1505,8 +1515,8 @@ class IPTrackingModel:
         try:
             settings = await self.get_settings()
 
-            # 如果检测未启用，直接返回
-            if not settings.get("enabled", True):
+            # 如果检测未启用，直接返回；缺键/读失败同样按未启用处理（与默认关闭一致）
+            if not settings.get("enabled", False):
                 logger.debug("IP滥用检测已禁用，跳过检查")
                 return {"status": "disabled", "suspended_count": 0}
 

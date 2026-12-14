@@ -39,8 +39,8 @@
 - **用户与权限**：注册 / 登录 / 注销、Session 会话（数据库仅存 token 的 SHA-256 摘要，
   有效期 7 天）、按页配额、兑换码、注册令牌、用户协议；管理员后台支持用户列表、
   配额调整、启用 / 禁用、兑换码与注册令牌管理、任务监控与系统资源统计。
-- **限流**：`core/rate_limit.py` 提供滑动窗口限流器，登录接口按 `客户端 IP + 用户名`
-  计数（`LOGIN_RATE_LIMIT_ENABLED` / `LOGIN_RATE_LIMIT_MAX` / `LOGIN_RATE_LIMIT_WINDOW`，
+- **限流**：`core/rate_limit.py` 提供滑动窗口限流器，登录接口按 `客户端 IP`
+  计数（不拼用户名，避免定向锁号；`LOGIN_RATE_LIMIT_ENABLED` / `LOGIN_RATE_LIMIT_MAX` / `LOGIN_RATE_LIMIT_WINDOW`，
   默认 10 次 / 60 秒），被拒时返回 `Retry-After` 建议值；另有同 IP 多账号检测
   （`IP_ABUSE_*`）与可选 Cloudflare Turnstile。
 - **内容审核**：新增 `core/content_moderator.py`（审核配置、系统提示词、审核动作枚举、

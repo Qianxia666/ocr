@@ -202,6 +202,7 @@
     let currentPage = 1;
     let pageSize = 100;
     let totalTokens = 0;
+    let currentTokens = []; // 当前页令牌，供「复制有效令牌链接」使用
     let selectedTokens = new Set(); // 存储选中的令牌
     const tokenDetailState = new Map(); // 存储令牌详情展开状态
     let historyData = {}; // 存储令牌使用记录
@@ -230,6 +231,10 @@
         if (searchQuery) {
           url += `&search=${encodeURIComponent(searchQuery)}`;
         }
+        // 状态筛选交给后端，避免只筛当前页导致其它页命中项漏报。
+        if (statusFilter) {
+          url += `&status=${encodeURIComponent(statusFilter)}`;
+        }
         const tokensResponse = await fetch(url);
         const tokensData = await tokensResponse.json();
 
@@ -239,6 +244,7 @@
 
         if (tokensData.status === 'success') {
           totalTokens = tokensData.total || 0;
+          currentTokens = tokensData.data || [];
 
           // 创建令牌使用记录映射
           historyData = {};
@@ -251,7 +257,7 @@
             });
           }
 
-          displayTokens(tokensData.data || [], statusFilter);
+          displayTokens(currentTokens);
           updatePaginationUI();
         } else {
           document.getElementById('tokens-table').innerHTML = '<tr><td colspan="7" class="px-6 py-4 text-center text-red-500">加载失败</td></tr>';
@@ -268,23 +274,11 @@
       loadTokens(); // 重新加载
     }
 
-    // 显示令牌列表
-    function displayTokens(tokens, statusFilter = '') {
+    // 显示令牌列表（状态筛选已在后端完成，这里不再二次过滤）
+    function displayTokens(tokens) {
       const tbody = document.getElementById('tokens-table');
 
-      // 前端状态过滤（可选）
-      let filteredTokens = tokens;
-      if (statusFilter === 'unused') {
-        filteredTokens = tokens.filter(token => token.used_count === 0);
-      } else if (statusFilter === 'used') {
-        filteredTokens = tokens.filter(token => token.used_count > 0 && token.used_count < token.max_uses);
-      } else if (statusFilter === 'exhausted') {
-        filteredTokens = tokens.filter(token => token.used_count >= token.max_uses);
-      } else if (statusFilter === 'expired') {
-        filteredTokens = tokens.filter(token =>
-          token.expires_at && new Date(token.expires_at) < new Date()
-        );
-      }
+      const filteredTokens = tokens;
 
       if (filteredTokens.length === 0) {
         tbody.innerHTML = '<tr><td colspan="7" class="px-6 py-4 text-center text-gray-500">暂无令牌</td></tr>';
@@ -774,10 +768,10 @@
       loadTokens();
     }
 
-    // 复制有效令牌链接（启用、未过期、还有剩余次数）
+    // 复制当前页有效令牌链接（启用、未过期、还有剩余次数）
     function copyValidTokenLinks() {
       // 筛选出有效的令牌
-      const validTokens = allTokensData.filter(token => {
+      const validTokens = currentTokens.filter(token => {
         const isExpired = token.expires_at && new Date(token.expires_at) < new Date();
         const isExhausted = token.used_count >= token.max_uses;
         const isActive = token.is_active;
@@ -797,7 +791,7 @@
       ).join('\n');
 
       navigator.clipboard.writeText(linksList).then(() => {
-        showToast(`已复制 ${validTokens.length} 个有效令牌链接到剪贴板\n\n每行一条，可直接粘贴`, 'success');
+        showToast(`已复制当前页 ${validTokens.length} 个有效令牌链接到剪贴板\n\n每行一条，可直接粘贴`, 'success');
       }).catch(() => {
         // 降级复制方案
         const textarea = document.createElement('textarea');
@@ -819,7 +813,7 @@
         try {
           const successful = document.execCommand('copy');
           if (successful) {
-            showToast(`已复制 ${validTokens.length} 个有效令牌链接到剪贴板\n\n每行一条，可直接粘贴`, 'success');
+            showToast(`已复制当前页 ${validTokens.length} 个有效令牌链接到剪贴板\n\n每行一条，可直接粘贴`, 'success');
           } else {
             showToast('复制失败，请手动复制', 'error');
           }

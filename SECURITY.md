@@ -90,7 +90,7 @@
 
 ### 4. 限流与刷接口
 
-- 登录接口：滑动窗口限流，按「客户端 IP + 用户名」计数，默认 **10 次 / 60 秒**
+- 登录接口：滑动窗口限流，按「客户端 IP」计数（不拼用户名，避免攻击者用受害者用户名刷满额度定向锁号），默认 **10 次 / 60 秒**
   （`LOGIN_RATE_LIMIT_ENABLED` / `LOGIN_RATE_LIMIT_MAX` / `LOGIN_RATE_LIMIT_WINDOW`），
   被拒返回 `Retry-After`，且被拒的尝试不续期窗口，避免永久封禁。
 - 注册防滥用：同 IP 多账号检测（`IP_ABUSE_DETECTION_ENABLED`，默认 3 个账户 / 7 天窗口），

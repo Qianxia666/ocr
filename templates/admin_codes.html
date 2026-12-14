@@ -208,6 +208,7 @@
     let currentPage = 1;
     let pageSize = 100;
     let totalCodes = 0;
+    let currentCodes = []; // 当前页兑换码，供「复制有效兑换码」使用
     let historyData = {};
     const codeDetailState = new Map();
     let selectedCodes = new Set(); // 存储选中的兑换码
@@ -249,6 +250,7 @@
 
         if (codesData.status === 'success') {
           totalCodes = codesData.total || 0;
+          currentCodes = codesData.data || [];
 
           // 创建兑换记录映射
           historyData = {};
@@ -261,7 +263,7 @@
             });
           }
 
-          displayCodes(codesData.data || []);
+          displayCodes(currentCodes);
           updatePaginationUI();
         } else {
           document.getElementById('codes-table').innerHTML = '<tr><td colspan="7" class="px-6 py-4 text-center text-red-500">加载失败</td></tr>';
@@ -759,10 +761,10 @@
       loadCodes();
     }
 
-    // 复制有效的兑换码（启用、未过期、还有剩余次数）
+    // 复制当前页有效的兑换码（启用、未过期、还有剩余次数）
     function copyValidCodes() {
       // 筛选出有效的兑换码
-      const validCodes = allCodesData.filter(code => {
+      const validCodes = currentCodes.filter(code => {
         const isExpired = code.expires_at && new Date(code.expires_at) < new Date();
         const isExhausted = code.used_count >= code.max_uses;
         const isActive = code.is_active;
@@ -780,7 +782,7 @@
       const codesList = validCodes.map(code => code.code).join('\n');
 
       navigator.clipboard.writeText(codesList).then(() => {
-        showToast(`已复制 ${validCodes.length} 个有效兑换码到剪贴板\n\n每行一条，可直接粘贴`, 'success');
+        showToast(`已复制当前页 ${validCodes.length} 个有效兑换码到剪贴板\n\n每行一条，可直接粘贴`, 'success');
       }).catch(() => {
         // 降级复制方案
         const textarea = document.createElement('textarea');
@@ -802,7 +804,7 @@
         try {
           const successful = document.execCommand('copy');
           if (successful) {
-            showToast(`已复制 ${validCodes.length} 个有效兑换码到剪贴板\n\n每行一条，可直接粘贴`, 'success');
+            showToast(`已复制当前页 ${validCodes.length} 个有效兑换码到剪贴板\n\n每行一条，可直接粘贴`, 'success');
           } else {
             showToast('复制失败，请手动复制', 'error');
           }

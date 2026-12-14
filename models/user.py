@@ -887,6 +887,34 @@ class RedemptionCodeModel:
             logger.error(f"激活兑换码失败 {code}: {e}")
             return False
 
+    async def delete_code(self, code: str) -> bool:
+        """删除兑换码。
+
+        ``redemption_history.code`` 有外键指向 ``redemption_codes`` 且没有级联
+        动作，而兑换记录是要长期保留的审计数据：直接 DELETE 会让「删除已被
+        兑换过的兑换码」必然触发 IntegrityError。与 ``delete_token`` 一致，
+        在独立连接上临时关闭外键，删除后历史行作为归档保留。
+        """
+        try:
+            async with self.db_manager.get_connection() as db:
+                await db.execute("PRAGMA foreign_keys = OFF")
+                try:
+                    cursor = await db.execute(
+                        "DELETE FROM redemption_codes WHERE code = ?",
+                        (code,),
+                    )
+                    await db.commit()
+                finally:
+                    await db.execute("PRAGMA foreign_keys = ON")
+                if cursor.rowcount != 1:
+                    logger.warning(f"删除兑换码失败，兑换码不存在: {code}")
+                    return False
+                logger.info(f"兑换码 {code} 已删除（兑换历史保留）")
+                return True
+        except Exception as e:
+            logger.error(f"删除兑换码失败 {code}: {e}")
+            return False
+
     @staticmethod
     def _code_status_condition(status: str | None) -> tuple[str | None, list[Any]]:
         """把管理端的状态筛选映射为 SQL 条件（含参数）。"""
@@ -1283,14 +1311,32 @@ class RegistrationTokenModel:
             logger.error(f"激活注册令牌失败: {e}")
             return False
 
+    @staticmethod
+    def _token_status_condition(status: str | None) -> tuple[str | None, list[Any]]:
+        """把管理端的状态筛选映射为 SQL 条件（含参数）。"""
+        if status == "unused":
+            return "used_count = 0", []
+        if status == "used":
+            return "used_count > 0 AND used_count < max_uses", []
+        if status == "exhausted":
+            return "used_count >= max_uses", []
+        if status == "expired":
+            normalized = "datetime(replace(expires_at, ' ', 'T'))"
+            return (
+                "(expires_at IS NOT NULL AND TRIM(expires_at) != '' "
+                f"AND ({normalized} IS NULL OR {normalized} < datetime('now')))"
+            ), []
+        return None, []
+
     async def get_all_tokens(
         self,
         created_by: str | None = None,
         limit: int = 100,
         offset: int = 0,
         search: str | None = None,
+        status: str | None = None,
     ) -> list[dict[str, Any]]:
-        """获取所有注册令牌列表，支持搜索"""
+        """获取所有注册令牌列表，支持搜索与状态筛选"""
         try:
             async with self.db_manager.get_connection() as db:
                 db.row_factory = aiosqlite.Row
@@ -1308,6 +1354,11 @@ class RegistrationTokenModel:
                     search_pattern = f"%{search}%"
                     conditions.append("(token LIKE ? OR description LIKE ?)")
                     params.extend([search_pattern, search_pattern])
+
+                status_condition, status_params = self._token_status_condition(status)
+                if status_condition:
+                    conditions.append(status_condition)
+                    params.extend(status_params)
 
                 where_clause = ""
                 if conditions:
@@ -1334,22 +1385,30 @@ class RegistrationTokenModel:
             logger.error(f"获取注册令牌列表失败: {e}")
             return []
 
-    async def count_tokens(self, search: str | None = None) -> int:
-        """统计注册令牌总数，支持搜索过滤"""
+    async def count_tokens(self, search: str | None = None, status: str | None = None) -> int:
+        """统计注册令牌总数，支持搜索与状态过滤"""
         try:
             async with self.db_manager.get_connection() as db:
+                conditions = []
+                params: list[Any] = []
                 if search:
-                    # 搜索时统计匹配的令牌数
                     search_pattern = f"%{search}%"
-                    query = "SELECT COUNT(*) FROM registration_tokens WHERE token LIKE ? OR description LIKE ?"
-                    params = (search_pattern, search_pattern)
-                    async with db.execute(query, params) as cursor:
-                        row = await cursor.fetchone()
-                        return row[0] if row else 0
-                else:
-                    async with db.execute("SELECT COUNT(*) FROM registration_tokens") as cursor:
-                        row = await cursor.fetchone()
-                        return row[0] if row else 0
+                    conditions.append("(token LIKE ? OR description LIKE ?)")
+                    params.extend([search_pattern, search_pattern])
+
+                status_condition, status_params = self._token_status_condition(status)
+                if status_condition:
+                    conditions.append(status_condition)
+                    params.extend(status_params)
+
+                where_clause = ""
+                if conditions:
+                    where_clause = "WHERE " + " AND ".join(conditions)
+
+                query = f"SELECT COUNT(*) FROM registration_tokens {where_clause}"
+                async with db.execute(query, params) as cursor:
+                    row = await cursor.fetchone()
+                    return row[0] if row else 0
         except Exception as e:
             logger.error(f"统计注册令牌数失败: {e}")
             return 0
