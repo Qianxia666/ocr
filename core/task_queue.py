@@ -448,9 +448,12 @@ class TaskQueue:
                 task_id, status, error_message, progress=100.0 if status == TaskStatus.COMPLETED else None
             )
 
-            if status == TaskStatus.CANCELLED:
-                # 处理中被取消的任务没有逐页收尾的入口：不补这一步，页面会
+            if status in (TaskStatus.CANCELLED, TaskStatus.FAILED):
+                # 处理中被取消/失败的任务没有逐页收尾的入口：不补这一步，页面会
                 # 永远停在 processing/pending，任务详情的页统计持续失真。
+                # FAILED 同样要收尾：停机中断（final_status=FAILED）、worker 超时
+                # 与未捕获异常都会留下 processing 页/批次，而重启恢复只扫
+                # pending/processing，不会回头修已结束的任务。
                 await page_result_model.cancel_unfinished_pages(task_id, error_message)
                 # 批次同理：取消发生在批次 gather 期间时 CancelledError 不会
                 # 进入 _process_batch 的 except Exception，批次也会停在 processing。

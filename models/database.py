@@ -734,7 +734,10 @@ class TaskModel:
 
                 # 根据状态设置时间戳
                 if status == TaskStatus.PROCESSING:
-                    fields.append("started_at = ?")
+                    # 只记录首次开始时间：备用 PDF 路径会按批次反复刷新进度，
+                    # 无条件覆盖会让 started_at 漂移到最后一个批次，
+                    # 管理端「开始时间」与处理耗时统计随之失真。
+                    fields.append("started_at = COALESCE(started_at, ?)")
                     values.append(datetime.now(UTC).isoformat())
                 elif status in [TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED]:
                     fields.append("completed_at = ?")
@@ -1258,7 +1261,8 @@ class PageBatchModel:
         取消发生在批次 ``asyncio.gather`` 期间时，``CancelledError`` 是
         ``BaseException``，不会进入 ``_process_batch`` 的 ``except Exception``，
         批次行会永久停在 processing；重启恢复把任务标为 FAILED 时同样如此。
-        这里与 ``cancel_unfinished_pages`` 对称收尾，已完成/失败/已取消的批次不动。
+        这里与 ``cancel_unfinished_pages`` 对称收尾，已完成/部分失败/失败/已取消的
+        批次不动（partial 同样是终态，带着已处理页与失败页统计）。
         """
         try:
             now = datetime.now(UTC).isoformat()
@@ -1268,7 +1272,7 @@ class PageBatchModel:
                     UPDATE page_batches
                     SET status = 'cancelled',
                         completed_at = ?
-                    WHERE task_id = ? AND status NOT IN ('completed', 'failed', 'cancelled')
+                    WHERE task_id = ? AND status NOT IN ('completed', 'partial', 'failed', 'cancelled')
                     """,
                     (now, task_id),
                 )
