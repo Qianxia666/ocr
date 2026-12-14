@@ -244,8 +244,11 @@
     <script>
         const passwordPrefix = "{{ password_prefix }}";
         const apiBase = passwordPrefix || "";
-        let landingWs = null;
-        let landingWsReconnectTimer = null;
+        // 本页只在未登录时渲染，而 /ws 在 accept() 之前就要求已认证：匿名握手
+        // 会被 4401 关掉（浏览器侧只能看到 1006），此前 onclose 每 5 秒重连一次
+        // 且没有终止条件，等于给每个匿名访客挂了一条永不停止的失败握手。
+        // 广播条改为定时拉取，行为可预期且不再污染服务端日志。
+        const BROADCAST_REFRESH_MS = 60000;
 
         async function loadBroadcast() {
             try {
@@ -277,51 +280,10 @@
             }
         }
 
-        function connectLandingWebSocket() {
-            try {
-                const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-                const wsPath = passwordPrefix ? `${passwordPrefix}/ws` : "/ws";
-                const wsUrl = `${protocol}//${window.location.host}${wsPath}`;
-
-                landingWs = new WebSocket(wsUrl);
-
-                landingWs.onopen = () => {
-                    if (landingWsReconnectTimer) {
-                        clearTimeout(landingWsReconnectTimer);
-                        landingWsReconnectTimer = null;
-                    }
-                };
-
-                landingWs.onmessage = (event) => {
-                    try {
-                        const message = JSON.parse(event.data);
-                        if (message.type === "broadcast_updated") {
-                            loadBroadcast();
-                        }
-                    } catch (error) {
-                        console.error("landing websocket parse failed:", error);
-                    }
-                };
-
-                landingWs.onclose = () => {
-                    landingWs = null;
-                    landingWsReconnectTimer = setTimeout(connectLandingWebSocket, 5000);
-                };
-
-                landingWs.onerror = () => {
-                    if (landingWs) {
-                        landingWs.close();
-                    }
-                };
-            } catch (error) {
-                console.error("landing websocket failed:", error);
-                landingWsReconnectTimer = setTimeout(connectLandingWebSocket, 5000);
-            }
-        }
-
         window.addEventListener("load", () => {
             loadBroadcast();
-            connectLandingWebSocket();
+            // 广播条按固定间隔刷新；匿名页不能开 /ws，实时推送在这里不可用。
+            setInterval(loadBroadcast, BROADCAST_REFRESH_MS);
         });
     </script>
 </body>

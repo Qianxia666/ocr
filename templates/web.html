@@ -443,11 +443,16 @@
           if (data.status === "success" && data.data) {
             const taskStatus = data.data.status;
 
-            if (taskStatus === 'completed' || taskStatus === 'failed') {
-              // 任务完成，停止轮询
-              setUploadStatus(taskStatus === 'completed'
-                ? "识别完成，结果已加入下方记录带"
-                : "识别失败，请查看下方记录带中的错误信息");
+            if (taskStatus === 'completed' || taskStatus === 'failed' || taskStatus === 'cancelled') {
+              // 任务结束，停止轮询。cancelled 也是终态：漏掉它会让被取消的
+              // 任务继续轮询到超时，并给用户弹出「识别超时」。
+              setUploadStatus(
+                taskStatus === 'completed'
+                  ? "识别完成，结果已加入下方记录带"
+                  : taskStatus === 'cancelled'
+                    ? "任务已取消"
+                    : "识别失败，请查看下方记录带中的错误信息"
+              );
               loadTasks(); // 最后刷新一次任务列表
               return;
             }

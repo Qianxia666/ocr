@@ -1071,6 +1071,33 @@ class PageResultModel:
             logger.error(f"更新页面结果失败 {task_id}-{page_number}: {e}")
             return False
 
+    async def cancel_unfinished_pages(self, task_id: str, error_message: str | None = None) -> bool:
+        """把任务里尚未落终态的页面一次性置为 cancelled。
+
+        处理中的任务被取消时不会走 ``cancel_task`` 的逐页分支，页结果会一直
+        停在 processing/pending，后台详情的页统计（处理中/等待中）对已结束
+        任务持续失真。这里用单条 UPDATE 收尾，已完成/失败/已取消的行不动。
+        """
+        try:
+            now = datetime.now(UTC).isoformat()
+            async with self.db_manager.get_connection() as db:
+                await db.execute(
+                    """
+                    UPDATE page_results
+                    SET status = 'cancelled',
+                        error_message = ?,
+                        updated_at = ?,
+                        completed_at = ?
+                    WHERE task_id = ? AND status NOT IN ('completed', 'failed', 'cancelled')
+                    """,
+                    (error_message, now, now, task_id),
+                )
+                await db.commit()
+                return True
+        except Exception as e:
+            logger.error(f"取消任务未完成页面失败 {task_id}: {e}")
+            return False
+
     async def get_task_page_results(self, task_id: str) -> list[dict[str, Any]]:
         """获取任务的所有页面结果"""
         try:

@@ -448,6 +448,11 @@ class TaskQueue:
                 task_id, status, error_message, progress=100.0 if status == TaskStatus.COMPLETED else None
             )
 
+            if status == TaskStatus.CANCELLED:
+                # 处理中被取消的任务没有逐页收尾的入口：不补这一步，页面会
+                # 永远停在 processing/pending，任务详情的页统计持续失真。
+                await page_result_model.cancel_unfinished_pages(task_id, error_message)
+
             if result_summary:
                 await task_model.update_task_result_summary(task_id, result_summary)
 
