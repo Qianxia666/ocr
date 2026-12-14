@@ -1070,10 +1070,13 @@ class PageResultModel:
                     fields.append("retry_count = ?")
                     values.append(retry_count)
 
-                # 根据状态设置时间戳
+                # 根据状态设置时间戳：整单重试会把同一页改回 processing，
+                # 必须像 tasks 表一样只记首次开始时间并清空上一轮的完成时间，
+                # 否则「处理中」的页面会带着上一轮的 completed_at。
                 if status == "processing":
-                    fields.append("started_at = ?")
+                    fields.append("started_at = COALESCE(started_at, ?)")
                     values.append(datetime.now(UTC).isoformat())
+                    fields.append("completed_at = NULL")
                 elif status in ["completed", "failed", "cancelled"]:
                     fields.append("completed_at = ?")
                     values.append(datetime.now(UTC).isoformat())
@@ -1330,8 +1333,9 @@ class PageBatchModel:
                 # 根据状态设置时间戳（partial 也是终态，与 cancel_unfinished_batches
                 # 的白名单保持一致，否则该批次永远没有完成时间）
                 if status == "processing":
-                    fields.append("started_at = ?")
+                    fields.append("started_at = COALESCE(started_at, ?)")
                     values.append(datetime.now(UTC).isoformat())
+                    fields.append("completed_at = NULL")
                 elif status in ["completed", "failed", "partial"]:
                     fields.append("completed_at = ?")
                     values.append(datetime.now(UTC).isoformat())

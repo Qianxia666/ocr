@@ -2677,17 +2677,17 @@ async def get_admin_stats_api(request: Request):
     try:
         await auth_manager_instance.require_admin(request)
 
-        # 用户统计
-        all_users = await user_model.get_all_users(limit=10000)
-        total_users = len(all_users)
-        admin_users = len([u for u in all_users if u["is_admin"]])
-        total_pages_granted = sum([u["total_pages"] for u in all_users])
-        total_pages_used = sum([u["used_pages"] for u in all_users])
+        # 用户统计（聚合查询：列表接口有 1000 上限，按行数统计会在数据量大时静默偏小）
+        user_stats = await user_model.get_user_stats()
+        total_users = user_stats["total"]
+        admin_users = user_stats["admins"]
+        total_pages_granted = user_stats["total_pages"]
+        total_pages_used = user_stats["used_pages"]
 
         # 兑换码统计
-        all_codes = await redemption_code_model.get_all_codes(limit=10000)
-        total_codes = len(all_codes)
-        active_codes = len([c for c in all_codes if c["is_active"]])
+        code_stats = await redemption_code_model.get_code_stats()
+        total_codes = code_stats["total"]
+        active_codes = code_stats["active"]
 
         return JSONResponse(
             {

@@ -107,7 +107,7 @@
               <option value="cancelled">已取消</option>
             </select>
           </div>
-          <button type="button" onclick="loadTasks()" class="px-6 py-2 border-2 border-blue-600 bg-white hover:bg-blue-50 active:bg-blue-100 text-blue-700 rounded-lg shadow-sm transition-all duration-200">
+          <button type="button" onclick="applyTaskFilters()" class="px-6 py-2 border-2 border-blue-600 bg-white hover:bg-blue-50 active:bg-blue-100 text-blue-700 rounded-lg shadow-sm transition-all duration-200">
             应用筛选
           </button>
         </div>
@@ -146,8 +146,7 @@
               <option value="100" selected>100</option>
               <option value="200">200</option>
               <option value="500">500</option>
-              <option value="1000">1000</option>
-              <option value="99999">全部</option>
+              <option value="1000">1000（上限）</option>
             </select>
           </div>
           <div class="flex items-center gap-2">
@@ -326,6 +325,12 @@
         currentPage = newPage;
         loadTasks(); // 重新从后端加载
       }
+    }
+
+    // 应用筛选：重置页码后再加载
+    function applyTaskFilters() {
+      currentPage = 1;
+      loadTasks();
     }
 
     // 改变每页显示数量
@@ -766,6 +771,7 @@
       const searchInput = document.getElementById('search-input');
       const debouncedLoadTasks = debounce(() => {
         if (hasLoadedData) {
+          currentPage = 1; // 搜索条件变化后回到第一页，否则命中项不在当前页会显示「暂无任务」
           loadTasks();
         }
       }, 500);

@@ -569,6 +569,32 @@ class UserModel:
             logger.error(f"统计用户数失败: {e}")
             return 0
 
+    async def get_user_stats(self) -> dict[str, int]:
+        """管理端用户统计：聚合查询，避免按行数截断导致数字偏小。"""
+        try:
+            async with (
+                self.db_manager.get_connection() as db,
+                db.execute("""
+                    SELECT COUNT(*),
+                           COALESCE(SUM(is_admin), 0),
+                           COALESCE(SUM(total_pages), 0),
+                           COALESCE(SUM(used_pages), 0)
+                    FROM users
+                """) as cursor,
+            ):
+                row = await cursor.fetchone()
+                if not row:
+                    return {"total": 0, "admins": 0, "total_pages": 0, "used_pages": 0}
+                return {
+                    "total": int(row[0] or 0),
+                    "admins": int(row[1] or 0),
+                    "total_pages": int(row[2] or 0),
+                    "used_pages": int(row[3] or 0),
+                }
+        except Exception as e:
+            logger.error(f"统计用户聚合数据失败: {e}")
+            return {"total": 0, "admins": 0, "total_pages": 0, "used_pages": 0}
+
     async def disable_user(self, user_id: str) -> bool:
         """禁用用户。
 
@@ -871,8 +897,14 @@ class RedemptionCodeModel:
         if status == "exhausted":
             return "used_count >= max_uses", []
         if status == "expired":
-            # expires_at 由本系统以 ISO8601(UTC) 写入，字符串比较与时间比较等价
-            return "(expires_at IS NOT NULL AND expires_at != '' AND expires_at < ?)", [datetime.now(UTC).isoformat()]
+            # 与 validate_code 的解析口径保持一致：兼容 'YYYY-MM-DD HH:MM:SS'
+            # 等非 isoformat 的历史值；无法解析的值按「已过期」处理（fail-closed），
+            # 不能像字符串比较那样把它们静默排除在外。
+            normalized = "datetime(replace(expires_at, ' ', 'T'))"
+            return (
+                "(expires_at IS NOT NULL AND TRIM(expires_at) != '' "
+                f"AND ({normalized} IS NULL OR {normalized} < datetime('now')))"
+            ), []
         return None, []
 
     async def get_all_codes(
@@ -955,6 +987,24 @@ class RedemptionCodeModel:
         except Exception as e:
             logger.error(f"统计兑换码数失败: {e}")
             return 0
+
+    async def get_code_stats(self) -> dict[str, int]:
+        """管理端兑换码统计：聚合查询，不受列表分页上限影响。"""
+        try:
+            async with (
+                self.db_manager.get_connection() as db,
+                db.execute("""
+                    SELECT COUNT(*), COALESCE(SUM(is_active), 0)
+                    FROM redemption_codes
+                """) as cursor,
+            ):
+                row = await cursor.fetchone()
+                if not row:
+                    return {"total": 0, "active": 0}
+                return {"total": int(row[0] or 0), "active": int(row[1] or 0)}
+        except Exception as e:
+            logger.error(f"统计兑换码聚合数据失败: {e}")
+            return {"total": 0, "active": 0}
 
     async def get_redemption_history(
         self,
