@@ -24,6 +24,7 @@ from core.page_processor import (
     shutdown_page_processor,
 )
 from core.progress_tracker import init_progress_tracker, shutdown_progress_tracker
+from core.public_errors import public_task_error
 from core.system_integration import (
     get_system_integration,
     init_system_integration,
@@ -148,6 +149,12 @@ class TaskManager:
         # 设置任务处理器
         self.image_worker_pool.set_task_processor(self._process_task)
         self.pdf_worker_pool.set_task_processor(self._process_task)
+
+        # 停机取消在跑任务时按「中断」处理并退还配额（不是用户主动取消）。
+        for pool in (self.image_worker_pool, self.pdf_worker_pool):
+            setter = getattr(pool, "set_interrupt_handler", None)
+            if setter:
+                setter(self._refund_task_quota)
 
         logger.info("任务管理器初始化完成（双队列模式）")
 
@@ -1144,7 +1151,12 @@ class TaskManager:
             )
 
             if self.websocket_manager:
-                failed_message = MessageFactory.create_task_failed(task_item.task_id, str(exc), failed_page=1)
+                # 与 REST 侧一致：内部异常文本只进日志，WS 帧只给固定文案。
+                failed_message = MessageFactory.create_task_failed(
+                    task_item.task_id,
+                    public_task_error("failed", str(exc), logger, task_id=task_item.task_id),
+                    failed_page=1,
+                )
                 await self.websocket_manager.send_to_task_subscribers(task_item.task_id, failed_message.to_dict())
 
             raise
@@ -1563,7 +1575,17 @@ class TaskManager:
                 # 6. 发送任务完成消息
                 if self.websocket_manager:
                     log.info(f"发送备用PDF任务完成WebSocket消息 {task_item.task_id}...")
-                    completed_message = MessageFactory.create_task_completed(task_item.task_id, result_summary)
+                    # TaskResultSummary 只接受固定字段：result_summary 里的
+                    # strategy_used / avg_time_per_page 是本地统计，直接展开会抛
+                    # TypeError，被本方法 except 捕获后把已完成任务改判 FAILED。
+                    message_summary = {
+                        "total_pages": task_item.total_pages,
+                        "successful_pages": successful_pages,
+                        "failed_pages": failed_pages,
+                        "success_rate": f"{success_rate:.1f}%",
+                        "processing_time": total_time,
+                    }
+                    completed_message = MessageFactory.create_task_completed(task_item.task_id, message_summary)
                     await self.websocket_manager.send_to_task_subscribers(
                         task_item.task_id, completed_message.to_dict()
                     )

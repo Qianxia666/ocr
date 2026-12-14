@@ -11,6 +11,7 @@ from typing import Any
 from models.websocket_messages import MessageFactory
 
 from .error_handler import ErrorHandler
+from .public_errors import public_task_error
 from .recovery_manager import RecoveryManager
 from .system_monitor import SystemMonitor
 from .timeout_manager import TimeoutLevel, TimeoutManager
@@ -555,7 +556,10 @@ class SystemIntegration:
         """鍙戦€侀敊璇€氱煡"""
         try:
             if self.websocket_manager:
-                message = MessageFactory.create_error_notification("task_error", error_msg, task_id, "error")
+                # 内部错误原文只进日志，推送文案与 REST 侧保持一致（S-12）。
+                message = MessageFactory.create_error_notification(
+                    "task_error", public_task_error("failed", error_msg, logger, task_id=task_id), task_id, "error"
+                )
                 await self.websocket_manager.send_to_task_subscribers(task_id, message.to_dict())
         except Exception as e:
             logger.error(f"发送错误通知失败: {e}")

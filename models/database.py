@@ -1202,12 +1202,17 @@ class PageBatchModel:
     async def create_batch(
         self, batch_id: str, task_id: str, batch_number: int, page_start: int, page_end: int, pages_count: int
     ) -> bool:
-        """创建页面批次"""
+        """创建页面批次。
+
+        批次 ID 由 task_id + 序号确定，任务重试时会用同一组 ID 再次写入；
+        这里必须幂等（与 create_page_result 的 INSERT OR IGNORE 保持一致），
+        否则重试必然因主键冲突导致「创建页面批次失败」。
+        """
         try:
             async with self.db_manager.get_connection() as db:
                 await db.execute(
                     """
-                    INSERT INTO page_batches (
+                    INSERT OR IGNORE INTO page_batches (
                         id, task_id, batch_number, page_start, page_end,
                         pages_count, created_at
                     ) VALUES (?, ?, ?, ?, ?, ?, ?)

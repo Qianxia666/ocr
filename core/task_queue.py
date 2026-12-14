@@ -725,8 +725,15 @@ class WorkerPool:
         self._lock = asyncio.Lock()
         self._task_processor: Callable | None = None
         self._desired_workers = self.min_workers
+        # 池停止（滚动发布/进程退出）时正在处理的任务不是用户主动取消：
+        # 需要落 FAILED 并退还未消耗的配额，由 TaskManager 注入回调。
+        self._interrupt_handler: Callable | None = None
 
         self._log("info", f"worker pool ready (min={self.min_workers}, max={self.max_workers})")
+
+    def set_interrupt_handler(self, handler: Callable | None):
+        """注册「池停止导致任务中断」时的补偿回调（通常是配额返还）。"""
+        self._interrupt_handler = handler
 
     def _log(self, level: str, message: str):
         getattr(logger, level)(f"{self._log_prefix}{message}")
@@ -875,10 +882,25 @@ class WorkerPool:
                         self._log("info", f"worker {worker_id} completed {task_item.task_id} in {processing_time:.2f}s")
 
                     except asyncio.CancelledError:
-                        reason = self._cancellation_reasons.pop(task_item.task_id, "任务已取消")
+                        reason = self._cancellation_reasons.pop(task_item.task_id, None)
+                        interrupted = reason is None and not self._running
+                        if reason is None:
+                            reason = "服务停止，任务中断，请稍后重试" if interrupted else "任务已取消"
+                        final_status = TaskStatus.FAILED if interrupted else TaskStatus.CANCELLED
                         await self.task_queue.task_done(
-                            task_item.task_id, success=False, error_message=reason, final_status=TaskStatus.CANCELLED
+                            task_item.task_id, success=False, error_message=reason, final_status=final_status
                         )
+                        if interrupted and self._interrupt_handler:
+                            # 非用户取消：按未处理页数退还配额，避免停机吞掉用户额度。
+                            try:
+                                abandoned_task = await task_model.get_task(task_item.task_id)
+                                await self._interrupt_handler(abandoned_task)
+                            except Exception as refund_error:
+                                self._log(
+                                    "warning",
+                                    f"worker {worker_id} refund interrupted task "
+                                    f"{task_item.task_id} failed: {refund_error}",
+                                )
                         self._log("info", f"worker {worker_id} cancelled task {task_item.task_id}: {reason}")
                     except TimeoutError:
                         error_msg = f"task timeout (>{worker_timeout}s)"
