@@ -482,34 +482,55 @@ class UserModel:
             logger.error(f"设置配额失败 {user_id}: {e}")
             return False
 
-    async def get_all_users(self, limit: int = 100, offset: int = 0, search: str | None = None) -> list[dict[str, Any]]:
-        """获取所有用户列表，支持搜索"""
+    @staticmethod
+    def _status_condition(status: str | None) -> str | None:
+        """把管理端的状态筛选映射为 SQL 条件。
+
+        筛选必须在数据库里做：只在前端过滤当前页会让其它页的命中项全部漏报，
+        总数与分页也会与实际结果不一致。
+        """
+        if status == "active":
+            return "is_disabled = 0 AND is_admin = 0"
+        if status == "disabled":
+            return "is_disabled = 1"
+        if status == "admin":
+            return "is_admin = 1"
+        return None
+
+    async def get_all_users(
+        self,
+        limit: int = 100,
+        offset: int = 0,
+        search: str | None = None,
+        status: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """获取所有用户列表，支持搜索与状态筛选"""
         try:
             async with self.db_manager.get_connection() as db:
                 db.row_factory = aiosqlite.Row
 
-                # 构建查询语句
+                conditions = []
+                params = []
                 if search:
                     # 支持按用户名或UUID搜索（模糊匹配）
-                    query = """
-                        SELECT id, username, is_admin, is_disabled, total_pages, used_pages,
-                               created_at, last_login
-                        FROM users
-                        WHERE username LIKE ? OR id LIKE ?
-                        ORDER BY created_at DESC
-                        LIMIT ? OFFSET ?
-                    """
                     search_pattern = f"%{search}%"
-                    params = (search_pattern, search_pattern, limit, offset)
-                else:
-                    query = """
-                        SELECT id, username, is_admin, is_disabled, total_pages, used_pages,
-                               created_at, last_login
-                        FROM users
-                        ORDER BY created_at DESC
-                        LIMIT ? OFFSET ?
-                    """
-                    params = (limit, offset)
+                    conditions.append("(username LIKE ? OR id LIKE ?)")
+                    params.extend([search_pattern, search_pattern])
+
+                status_condition = self._status_condition(status)
+                if status_condition:
+                    conditions.append(status_condition)
+
+                where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+                query = f"""
+                    SELECT id, username, is_admin, is_disabled, total_pages, used_pages,
+                           created_at, last_login
+                    FROM users
+                    {where_clause}
+                    ORDER BY created_at DESC
+                    LIMIT ? OFFSET ?
+                """
+                params.extend([limit, offset])
 
                 async with db.execute(query, params) as cursor:
                     rows = await cursor.fetchall()
@@ -525,22 +546,25 @@ class UserModel:
             logger.error(f"获取用户列表失败: {e}")
             return []
 
-    async def count_users(self, search: str | None = None) -> int:
-        """统计用户总数，支持搜索过滤"""
+    async def count_users(self, search: str | None = None, status: str | None = None) -> int:
+        """统计用户总数，支持搜索与状态过滤"""
         try:
             async with self.db_manager.get_connection() as db:
+                conditions = []
+                params = []
                 if search:
-                    # 搜索时统计匹配的用户数
-                    query = "SELECT COUNT(*) FROM users WHERE username LIKE ? OR id LIKE ?"
                     search_pattern = f"%{search}%"
-                    params = (search_pattern, search_pattern)
-                    async with db.execute(query, params) as cursor:
-                        row = await cursor.fetchone()
-                        return row[0] if row else 0
-                else:
-                    async with db.execute("SELECT COUNT(*) FROM users") as cursor:
-                        row = await cursor.fetchone()
-                        return row[0] if row else 0
+                    conditions.append("(username LIKE ? OR id LIKE ?)")
+                    params.extend([search_pattern, search_pattern])
+
+                status_condition = self._status_condition(status)
+                if status_condition:
+                    conditions.append(status_condition)
+
+                where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+                async with db.execute(f"SELECT COUNT(*) FROM users {where_clause}", params) as cursor:
+                    row = await cursor.fetchone()
+                    return row[0] if row else 0
         except Exception as e:
             logger.error(f"统计用户数失败: {e}")
             return 0
@@ -837,14 +861,29 @@ class RedemptionCodeModel:
             logger.error(f"激活兑换码失败 {code}: {e}")
             return False
 
+    @staticmethod
+    def _code_status_condition(status: str | None) -> tuple[str | None, list[Any]]:
+        """把管理端的状态筛选映射为 SQL 条件（含参数）。"""
+        if status == "unused":
+            return "used_count = 0", []
+        if status == "used":
+            return "used_count > 0 AND used_count < max_uses", []
+        if status == "exhausted":
+            return "used_count >= max_uses", []
+        if status == "expired":
+            # expires_at 由本系统以 ISO8601(UTC) 写入，字符串比较与时间比较等价
+            return "(expires_at IS NOT NULL AND expires_at != '' AND expires_at < ?)", [datetime.now(UTC).isoformat()]
+        return None, []
+
     async def get_all_codes(
         self,
         created_by: str | None = None,
         limit: int = 100,
         offset: int = 0,
         search: str | None = None,
+        status: str | None = None,
     ) -> list[dict[str, Any]]:
-        """获取所有兑换码列表，支持搜索"""
+        """获取所有兑换码列表，支持搜索与状态筛选"""
         try:
             async with self.db_manager.get_connection() as db:
                 db.row_factory = aiosqlite.Row
@@ -862,6 +901,11 @@ class RedemptionCodeModel:
                     search_pattern = f"%{search}%"
                     conditions.append("(code LIKE ? OR description LIKE ?)")
                     params.extend([search_pattern, search_pattern])
+
+                status_condition, status_params = self._code_status_condition(status)
+                if status_condition:
+                    conditions.append(status_condition)
+                    params.extend(status_params)
 
                 where_clause = ""
                 if conditions:
@@ -888,22 +932,26 @@ class RedemptionCodeModel:
             logger.error(f"获取兑换码列表失败: {e}")
             return []
 
-    async def count_codes(self, search: str | None = None) -> int:
-        """统计兑换码总数，支持搜索过滤"""
+    async def count_codes(self, search: str | None = None, status: str | None = None) -> int:
+        """统计兑换码总数，支持搜索与状态过滤"""
         try:
             async with self.db_manager.get_connection() as db:
+                conditions = []
+                params = []
                 if search:
-                    # 搜索时统计匹配的兑换码数
                     search_pattern = f"%{search}%"
-                    query = "SELECT COUNT(*) FROM redemption_codes WHERE code LIKE ? OR description LIKE ?"
-                    params = (search_pattern, search_pattern)
-                    async with db.execute(query, params) as cursor:
-                        row = await cursor.fetchone()
-                        return row[0] if row else 0
-                else:
-                    async with db.execute("SELECT COUNT(*) FROM redemption_codes") as cursor:
-                        row = await cursor.fetchone()
-                        return row[0] if row else 0
+                    conditions.append("(code LIKE ? OR description LIKE ?)")
+                    params.extend([search_pattern, search_pattern])
+
+                status_condition, status_params = self._code_status_condition(status)
+                if status_condition:
+                    conditions.append(status_condition)
+                    params.extend(status_params)
+
+                where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+                async with db.execute(f"SELECT COUNT(*) FROM redemption_codes {where_clause}", params) as cursor:
+                    row = await cursor.fetchone()
+                    return row[0] if row else 0
         except Exception as e:
             logger.error(f"统计兑换码数失败: {e}")
             return 0

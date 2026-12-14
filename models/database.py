@@ -739,6 +739,10 @@ class TaskModel:
                     # 管理端「开始时间」与处理耗时统计随之失真。
                     fields.append("started_at = COALESCE(started_at, ?)")
                     values.append(datetime.now(UTC).isoformat())
+                    # 主路径先落 FAILED、再由备用路径改回 PROCESSING 时，
+                    # 上一轮终态写入的 completed_at 必须清空，否则「处理中」
+                    # 的任务会带着早于实际完成的完成时间，耗时统计随之失真。
+                    fields.append("completed_at = NULL")
                 elif status in [TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED]:
                     fields.append("completed_at = ?")
                     values.append(datetime.now(UTC).isoformat())
@@ -849,13 +853,14 @@ class TaskModel:
         offset: int = 0,
         user_id_filter: str | None = None,
         search_query: str | None = None,
+        status: str | None = None,
     ) -> list[dict[str, Any]]:
         """获取所有任务列表（包含用户信息），供管理员使用"""
         try:
             async with self.db_manager.get_connection() as db:
                 db.row_factory = aiosqlite.Row
 
-                where_clause, params = self._build_task_filter(user_id_filter, search_query)
+                where_clause, params = self._build_task_filter(user_id_filter, search_query, status)
 
                 # 完整查询
                 query = f"""
@@ -880,11 +885,16 @@ class TaskModel:
             return []
 
     @staticmethod
-    def _build_task_filter(user_id_filter: str | None = None, search_query: str | None = None) -> tuple[str, list[Any]]:
+    def _build_task_filter(
+        user_id_filter: str | None = None,
+        search_query: str | None = None,
+        status: str | None = None,
+    ) -> tuple[str, list[Any]]:
         """构建管理员任务列表的 WHERE 子句。
 
         所有条件都用 AND 组合；内容搜索作为子查询参与组合，
         避免 ``base_conditions OR content_condition`` 造成的越权查询。
+        ``status`` 进入 SQL 而不是前端过滤，否则只能筛到当前这一页。
         """
         query_parts = []
         params: list[Any] = []
@@ -892,6 +902,10 @@ class TaskModel:
         if user_id_filter:
             query_parts.append("t.user_id = ?")
             params.append(user_id_filter)
+
+        if status:
+            query_parts.append("t.status = ?")
+            params.append(status)
 
         if search_query:
             search_pattern = f"%{search_query}%"
@@ -906,11 +920,16 @@ class TaskModel:
         where_clause = "WHERE " + " AND ".join(query_parts) if query_parts else ""
         return where_clause, params
 
-    async def count_tasks(self, user_id_filter: str | None = None, search_query: str | None = None) -> int:
+    async def count_tasks(
+        self,
+        user_id_filter: str | None = None,
+        search_query: str | None = None,
+        status: str | None = None,
+    ) -> int:
         """统计任务总数（支持筛选），筛选逻辑与列表查询保持一致"""
         try:
             async with self.db_manager.get_connection() as db:
-                where_clause, params = self._build_task_filter(user_id_filter, search_query)
+                where_clause, params = self._build_task_filter(user_id_filter, search_query, status)
 
                 query = f"""
                     SELECT COUNT(*) FROM tasks t
@@ -1308,11 +1327,12 @@ class PageBatchModel:
                     fields.append("processing_time = ?")
                     values.append(processing_time)
 
-                # 根据状态设置时间戳
+                # 根据状态设置时间戳（partial 也是终态，与 cancel_unfinished_batches
+                # 的白名单保持一致，否则该批次永远没有完成时间）
                 if status == "processing":
                     fields.append("started_at = ?")
                     values.append(datetime.now(UTC).isoformat())
-                elif status in ["completed", "failed"]:
+                elif status in ["completed", "failed", "partial"]:
                     fields.append("completed_at = ?")
                     values.append(datetime.now(UTC).isoformat())
 

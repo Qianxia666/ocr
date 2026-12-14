@@ -471,7 +471,7 @@ async def lifespan(app: FastAPI):
         # 初始化IP跟踪模型并启动定时检测任务
         from models.database import ip_tracking_model
 
-        global ip_tracking_model_instance, ip_abuse_detection_task
+        global ip_tracking_model_instance, ip_abuse_detection_task, task_cache_cleanup_task
         ip_tracking_model_instance = ip_tracking_model
 
         # 补齐缺失的IP滥用检测配置（保留管理后台已持久化的设置）
@@ -509,6 +509,30 @@ async def lifespan(app: FastAPI):
         ip_abuse_detection_task = asyncio.create_task(ip_abuse_detection_loop())
         logger.info("IP滥用检测定时任务已启动（每5分钟执行一次）")
 
+        # 任务队列会把 completed/failed/cancelled 的 TaskItem 留在内存里做统计
+        # 与去重，长期运行会随任务数无界增长；这里每小时清理超过保留期的条目。
+        async def task_cache_cleanup_loop():
+            while True:
+                try:
+                    await asyncio.sleep(3600)
+                    manager = task_manager
+                    if not manager:
+                        continue
+                    cleared = 0
+                    for queue in (manager.image_task_queue, manager.pdf_task_queue):
+                        if queue is not None:
+                            cleared += await queue.clear_completed_tasks()
+                    if cleared:
+                        logger.info(f"任务队列缓存清理完成: {cleared} 条")
+                except asyncio.CancelledError:
+                    logger.info("任务缓存清理任务已取消")
+                    break
+                except Exception as e:
+                    logger.error(f"任务缓存清理任务执行失败: {e}")
+
+        task_cache_cleanup_task = asyncio.create_task(task_cache_cleanup_loop())
+        logger.info("任务队列缓存清理定时任务已启动（每小时执行一次）")
+
         logger.info("应用启动完成")
 
     except Exception as e:
@@ -525,6 +549,12 @@ async def lifespan(app: FastAPI):
             with suppress(asyncio.CancelledError):
                 await ip_abuse_detection_task
             logger.info("IP滥用检测任务已停止")
+
+        if task_cache_cleanup_task:
+            task_cache_cleanup_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task_cache_cleanup_task
+            logger.info("任务缓存清理任务已停止")
 
         # 关闭任务管理器
         await shutdown_task_manager()
@@ -558,6 +588,7 @@ redemption_code_model = None
 auth_manager_instance = None
 ip_tracking_model_instance = None
 ip_abuse_detection_task = None
+task_cache_cleanup_task = None
 
 # Resolve resource paths relative to this file so the app can be launched
 # from any working directory (for example: uvicorn package.main:app).
@@ -1536,14 +1567,15 @@ async def list_redemption_codes_api(
     page: int = Query(1, ge=1),
     page_size: int = Query(100, ge=1, le=1000),
     search: str | None = Query(None, description="搜索关键词"),
+    status: str | None = Query(None, pattern="^(unused|used|exhausted|expired)$"),
 ):
     """查看所有兑换码(仅管理员)"""
     try:
         await auth_manager_instance.require_admin(request)
 
         offset = (page - 1) * page_size
-        codes = await redemption_code_model.get_all_codes(limit=page_size, offset=offset, search=search)
-        total = await redemption_code_model.count_codes(search=search)
+        codes = await redemption_code_model.get_all_codes(limit=page_size, offset=offset, search=search, status=status)
+        total = await redemption_code_model.count_codes(search=search, status=status)
 
         return JSONResponse(
             {
@@ -1619,14 +1651,15 @@ async def list_users_api(
     page: int = Query(1, ge=1),
     page_size: int = Query(100, ge=1, le=1000),
     search: str = Query(None, description="搜索用户名或UUID"),
+    status: str | None = Query(None, pattern="^(active|disabled|admin)$"),
 ):
-    """查看所有用户(仅管理员)，支持搜索"""
+    """查看所有用户(仅管理员)，支持搜索与状态筛选"""
     try:
         await auth_manager_instance.require_admin(request)
 
         offset = (page - 1) * page_size
-        users = await user_model.get_all_users(limit=page_size, offset=offset, search=search)
-        total = await user_model.count_users(search=search)
+        users = await user_model.get_all_users(limit=page_size, offset=offset, search=search, status=status)
+        total = await user_model.count_users(search=search, status=status)
 
         return JSONResponse(
             {

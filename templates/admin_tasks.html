@@ -262,13 +262,18 @@
         if (searchQuery) {
           url += `&search=${encodeURIComponent(searchQuery)}`;
         }
+        // 状态筛选必须交给后端：只过滤当前页会漏掉其它页的命中项，
+        // 总数与分页也会与实际结果对不上。
+        if (status) {
+          url += `&status=${encodeURIComponent(status)}`;
+        }
 
         const response = await fetch(url);
         const data = await response.json();
 
         if (data.status === 'success') {
           totalTasks = data.total || 0;
-          displayTasks(data.data || [], status);
+          displayTasks(data.data || []);
           updatePaginationUI();
           loadStats(); // 同时更新统计信息
         } else {
@@ -281,22 +286,17 @@
     }
 
     // 显示任务列表
-    function displayTasks(tasks, statusFilter = '') {
+    function displayTasks(tasks) {
       const tbody = document.getElementById('tasks-table');
 
-      // 前端状态过滤（可选）
-      const filteredTasks = statusFilter
-        ? tasks.filter(task => task.status === statusFilter)
-        : tasks;
-
-      if (filteredTasks.length === 0) {
+      if (tasks.length === 0) {
         tbody.innerHTML = '<tr><td colspan="8" class="px-6 py-4 text-center text-gray-500">暂无任务</td></tr>';
         return;
       }
 
       const fragment = document.createDocumentFragment();
 
-      filteredTasks.forEach(task => {
+      tasks.forEach(task => {
         fragment.appendChild(createTaskRow(task));
         fragment.appendChild(createTaskDetailRow(task));
       });

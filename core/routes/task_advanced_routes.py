@@ -142,6 +142,7 @@ def register_task_advanced_routes(
         page_size: int = Query(100, ge=1, le=1000),
         user_id: str | None = Query(None),
         search: str | None = Query(None),
+        status: str | None = Query(None, pattern="^(pending|processing|completed|failed|cancelled)$"),
     ):
         auth_manager = _require_auth_manager()
         try:
@@ -153,8 +154,9 @@ def register_task_advanced_routes(
                 offset=offset,
                 user_id_filter=user_id,
                 search_query=search,
+                status=status,
             )
-            total = await task_model.count_tasks(user_id_filter=user_id, search_query=search)
+            total = await task_model.count_tasks(user_id_filter=user_id, search_query=search, status=status)
 
             # 与 get_task_content_api 口径一致：管理员保留诊断信息但统一切断，
             # 避免整段可能含内部路径/上游原文的错误文本随列表下发。

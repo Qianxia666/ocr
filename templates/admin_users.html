@@ -217,13 +217,17 @@
         if (searchQuery) {
           url += `&search=${encodeURIComponent(searchQuery)}`;
         }
+        // 状态筛选交给后端，避免只筛当前页导致其它页命中项漏报。
+        if (statusFilter) {
+          url += `&status=${encodeURIComponent(statusFilter)}`;
+        }
 
         const response = await fetch(url);
         const data = await response.json();
 
         if (data.status === 'success') {
           totalUsers = data.total || 0;
-          displayUsers(data.data || [], statusFilter);
+          displayUsers(data.data || []);
           updatePaginationUI();
           loadStats();
         } else {
@@ -236,20 +240,10 @@
     }
 
     // 显示用户列表
-    function displayUsers(users, statusFilter = '') {
+    function displayUsers(users) {
       const tbody = document.getElementById('users-table');
 
-      // 前端状态过滤（可选，也可以移到后端）
-      let filteredUsers = users;
-      if (statusFilter === 'active') {
-        filteredUsers = users.filter(user => !user.is_disabled && !user.is_admin);
-      } else if (statusFilter === 'disabled') {
-        filteredUsers = users.filter(user => user.is_disabled);
-      } else if (statusFilter === 'admin') {
-        filteredUsers = users.filter(user => user.is_admin);
-      }
-
-      if (filteredUsers.length === 0) {
+      if (users.length === 0) {
         tbody.innerHTML = '<tr><td colspan="7" class="px-6 py-4 text-center text-gray-500">暂无用户</td></tr>';
         updateSelectionUI();
         return;
@@ -257,7 +251,7 @@
 
       const fragment = document.createDocumentFragment();
 
-      filteredUsers.forEach(user => {
+      users.forEach(user => {
         fragment.appendChild(createUserRow(user));
         fragment.appendChild(createUserDetailRow(user));
       });

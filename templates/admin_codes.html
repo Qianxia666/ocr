@@ -237,6 +237,10 @@
         if (searchQuery) {
           url += `&search=${encodeURIComponent(searchQuery)}`;
         }
+        // 状态筛选交给后端，避免只筛当前页导致其它页命中项漏报。
+        if (statusFilter) {
+          url += `&status=${encodeURIComponent(statusFilter)}`;
+        }
         const codesResponse = await fetch(url);
         const codesData = await codesResponse.json();
 
@@ -258,7 +262,7 @@
             });
           }
 
-          displayCodes(codesData.data || [], statusFilter);
+          displayCodes(codesData.data || []);
           updatePaginationUI();
         } else {
           document.getElementById('codes-table').innerHTML = '<tr><td colspan="7" class="px-6 py-4 text-center text-red-500">加载失败</td></tr>';
@@ -276,24 +280,10 @@
     }
 
     // 显示兑换码列表
-    function displayCodes(codes, statusFilter = '') {
+    function displayCodes(codes) {
       const tbody = document.getElementById('codes-table');
 
-      // 前端状态过滤（可选）
-      let filteredCodes = codes;
-      if (statusFilter === 'unused') {
-        filteredCodes = codes.filter(code => code.used_count === 0);
-      } else if (statusFilter === 'used') {
-        filteredCodes = codes.filter(code => code.used_count > 0 && code.used_count < code.max_uses);
-      } else if (statusFilter === 'exhausted') {
-        filteredCodes = codes.filter(code => code.used_count >= code.max_uses);
-      } else if (statusFilter === 'expired') {
-        filteredCodes = codes.filter(code =>
-          code.expires_at && new Date(code.expires_at) < new Date()
-        );
-      }
-
-      if (filteredCodes.length === 0) {
+      if (codes.length === 0) {
         tbody.innerHTML = '<tr><td colspan="7" class="px-6 py-4 text-center text-gray-500">暂无兑换码</td></tr>';
         updateSelectionUI();
         return;
@@ -301,7 +291,7 @@
 
       const fragment = document.createDocumentFragment();
 
-      filteredCodes.forEach(code => {
+      codes.forEach(code => {
         fragment.appendChild(createCodeRow(code));
         fragment.appendChild(createCodeDetailRow(code));
       });

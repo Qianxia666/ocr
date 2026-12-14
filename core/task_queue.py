@@ -344,6 +344,10 @@ class TaskQueue:
                 await task_model.update_task_status(
                     task_item.task_id, TaskStatus.FAILED, error_message="任务队列已满，提交失败"
                 )
+                # 页结果行在入队前就已落库：入队失败时若不收尾，任务虽已失败，
+                # 每一页却会永远停在 pending，页统计与批次视图随之失真。
+                if task_item.task_type == TaskType.PDF_OCR:
+                    await page_result_model.cancel_unfinished_pages(task_item.task_id, "任务队列已满，提交失败")
                 logger.error(f"任务队列已满，无法入队 {task_item.task_id}")
                 return False
 
@@ -605,6 +609,17 @@ class TaskQueue:
 
                 for task_id in to_remove:
                     del self._failed_tasks[task_id]
+                    cleared_count += 1
+
+                # 取消的任务同样不会自动消失：不清理的话长期运行会持续占用内存
+                to_remove = []
+                for task_id, task_item in self._cancelled_tasks.items():
+                    age_hours = (current_time - task_item.created_at).total_seconds() / 3600
+                    if age_hours > max_age_hours:
+                        to_remove.append(task_id)
+
+                for task_id in to_remove:
+                    del self._cancelled_tasks[task_id]
                     cleared_count += 1
 
                 logger.info(f"清理了 {cleared_count} 个旧任务")
